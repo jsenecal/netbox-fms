@@ -673,6 +673,47 @@ def apply_port_names(renames):
     bulk_update_port_field([port for port, _name in renames], "name")
 
 
+def terminated_rear_ports(cable, device):
+    """The RearPorts ``cable`` terminates on at ``device``, in strand order.
+
+    Ordered by termination connector when set, falling back to natural name
+    order for terminations without one.
+    """
+    terms = CableTermination.objects.filter(
+        cable=cable,
+        termination_type=ContentType.objects.get_for_model(RearPort),
+        termination_id__in=RearPort.objects.filter(device=device).values("pk"),
+    )
+    connector_by_rp = dict(terms.values_list("termination_id", "connector"))
+    rear_ports = list(RearPort.objects.filter(pk__in=connector_by_rp))
+    rear_ports.sort(key=lambda rp: (connector_by_rp[rp.pk] is None, connector_by_rp[rp.pk] or 0))
+    return rear_ports
+
+
+def mapped_front_ports(rear_ports):
+    """Global strand position -> FrontPort over RearPorts taken in sequence.
+
+    Each RearPort maps its own positions 1..N, so positions are offset by
+    the positions of the RearPorts before it.
+    """
+    fps_by_position = {}
+    offset = 0
+    for rp in rear_ports:
+        for pm in PortMapping.objects.filter(rear_port=rp).select_related("front_port"):
+            fps_by_position[offset + pm.rear_port_position] = pm.front_port
+        offset += rp.positions
+    return fps_by_position
+
+
+def front_ports_by_position(cable, device):
+    """Global strand position -> FrontPort for the RearPorts ``cable`` terminates on at ``device``.
+
+    A cable may terminate on several RearPorts (one per tube/module); see
+    :func:`terminated_rear_ports` for their order.
+    """
+    return mapped_front_ports(terminated_rear_ports(cable, device))
+
+
 @transaction.atomic
 def link_cable_topology(cable, fiber_cable_type, device, port_type="splice", port_mapping=None, notify=True):
     """Link a cable's FiberCable strands to ports, adopting or creating them.
@@ -718,27 +759,8 @@ def link_cable_topology(cable, fiber_cable_type, device, port_type="splice", por
     )
 
     if existing_term_rp_ids:
-        # Adopt path: collect FrontPorts mapped to these RearPorts. A cable may
-        # terminate on several RearPorts (one per tube/module), each mapping its
-        # own positions 1..N, so offset per-RearPort positions to global strand
-        # positions. Order RearPorts by termination connector when set, falling
-        # back to natural name order.
-        connector_by_rp = dict(
-            CableTermination.objects.filter(
-                cable=cable,
-                termination_type=rp_ct,
-                termination_id__in=existing_term_rp_ids,
-            ).values_list("termination_id", "connector")
-        )
-        rear_ports = list(RearPort.objects.filter(pk__in=existing_term_rp_ids))
-        rear_ports.sort(key=lambda rp: (connector_by_rp.get(rp.pk) is None, connector_by_rp.get(rp.pk) or 0))
-
-        fps_by_position = {}
-        offset = 0
-        for rp in rear_ports:
-            for pm in PortMapping.objects.filter(rear_port=rp).select_related("front_port"):
-                fps_by_position[offset + pm.rear_port_position] = pm.front_port
-            offset += rp.positions
+        # Adopt path: collect the FrontPorts mapped to these RearPorts.
+        fps_by_position = front_ports_by_position(cable, device)
 
         if port_mapping is None:
             proposed = propose_port_mapping(fiber_cable_type.strand_count, fps_by_position)
