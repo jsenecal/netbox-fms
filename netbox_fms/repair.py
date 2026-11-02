@@ -37,11 +37,12 @@ def cable_ends(fiber_cable):
     return tuple(ends)
 
 
-def check_split(fiber_cable, closure):
+def check_split(fiber_cable, closure, *, a_side_rear_ports=None, b_side_rear_ports=None):
     """Refuse a split of ``fiber_cable`` at ``closure`` that could not be carried out.
 
-    Every failure is collected into one ValidationError, so the operator
-    sees the whole list at once.
+    Every failure, including those of any given closure RearPorts (see
+    :func:`split_cable`), is collected into one ValidationError, so the
+    operator sees the whole list at once.
     """
     errors = []
     ends = None
@@ -59,18 +60,33 @@ def check_split(fiber_cable, closure):
     errors.extend(
         f"Strand {strand.name} is not linked to a front port at both ends." for strand in unlinked.order_by("position")
     )
+    for side, rear_ports in (("A-side", a_side_rear_ports), ("B-side", b_side_rear_ports)):
+        if rear_ports is not None:
+            errors.extend(_given_rear_port_errors(fiber_cable, closure, side, rear_ports))
     if errors:
         raise ValidationError(errors)
 
 
-def _check_given_rear_ports(fiber_cable, closure, rear_ports):
-    """Refuse closure RearPorts that do not carry exactly one front port per strand, or sit elsewhere."""
+def _given_rear_port_errors(fiber_cable, closure, side, rear_ports):
+    """Why closure RearPorts cannot take one end of the split cable: off the closure, or not one port per strand.
+
+    The mapped global positions must be exactly 1..strand_count: a count
+    alone would let a gap in one RearPort's mappings leave strands with no
+    port to link to.
+    """
+    errors = []
     if any(rp.device_id != closure.pk for rp in rear_ports):
-        raise ValidationError(f"Every rear port to terminate the split cable on must be on {closure}.")
+        errors.append(f"Every {side} rear port must be on {closure}.")
     strand_count = fiber_cable.fiber_cable_type.strand_count
-    mapped = len(mapped_front_ports(rear_ports))
-    if mapped != strand_count:
-        raise ValidationError(f"The rear ports map {mapped} front ports; the cable has {strand_count} strands.")
+    # Positions are offset by each RearPort's size, so covering 1..N with N positions in all is an exact match.
+    mapped = set(mapped_front_ports(rear_ports))
+    total = sum(rp.positions for rp in rear_ports)
+    if total != strand_count or not mapped >= set(range(1, strand_count + 1)):
+        errors.append(
+            f"The {side} rear ports must map exactly strand positions 1-{strand_count}; "
+            f"they map {len(mapped)} of {total} positions."
+        )
+    return errors
 
 
 def _link_strands(fiber_cable, fk_field, front_port_ids):
@@ -114,10 +130,7 @@ def split_cable(fiber_cable, closure, *, a_side_rear_ports=None, b_side_rear_por
 
     Returns the new B-side FiberCable.
     """
-    check_split(fiber_cable, closure)
-    for rear_ports in (a_side_rear_ports, b_side_rear_ports):
-        if rear_ports is not None:
-            _check_given_rear_ports(fiber_cable, closure, rear_ports)
+    check_split(fiber_cable, closure, a_side_rear_ports=a_side_rear_ports, b_side_rear_ports=b_side_rear_ports)
 
     cable = fiber_cable.cable
     far_device = cable_ends(fiber_cable)[1]

@@ -160,3 +160,23 @@ class SplitCableTests(TestCase):
         assert _end_rear_ports(self.fc.cable, "B") == set(a_rps)
         assert _end_rear_ports(new_fc.cable, "A") == set(b_rps)
         assert not RearPort.objects.filter(device=self.closure).exclude(name__startswith="G").exists()
+
+    def test_refuses_given_rear_ports_with_position_gap(self):
+        b_rps, _ = make_mapped_rear_ports(self.closure, ["GB1", "GB2"], "{rp}-{i}", positions=6)
+        gap_rps, _ = make_mapped_rear_ports(self.closure, ["GG1", "GG2"], "{rp}-{i}", positions=6)
+        # 12 mapped front ports in all, but at global positions 1-6 and 9-14.
+        RearPort.objects.filter(pk__in=[rp.pk for rp in gap_rps]).update(positions=8)
+        gap_rps = list(RearPort.objects.filter(pk__in=[rp.pk for rp in gap_rps]).order_by("name"))
+        with self.assertRaises(ValidationError) as ctx:
+            split_cable(self.fc, self.closure, a_side_rear_ports=gap_rps, b_side_rear_ports=b_rps)
+        assert any("1-12" in message for message in ctx.exception.messages)
+        assert _end_rear_ports(self.fc.cable, "B") == self.y_rear_ports
+
+    def test_given_rear_port_failures_arrive_together(self):
+        foreign_rps, _ = make_mapped_rear_ports(self.x, ["GX1", "GX2"], "{rp}-{i}", positions=6)
+        short_rps, _ = make_mapped_rear_ports(self.closure, ["GS1"], "{rp}-{i}", positions=6)
+        with self.assertRaises(ValidationError) as ctx:
+            split_cable(self.fc, self.closure, a_side_rear_ports=foreign_rps, b_side_rear_ports=short_rps)
+        messages = ctx.exception.messages
+        assert any(message.startswith("Every A-side rear port") for message in messages)
+        assert any(message.startswith("The B-side rear ports") for message in messages)
