@@ -25,6 +25,7 @@ from netbox_fms.models import (
     SlackLoop,
     SplicePlanEntry,
 )
+from tests.conftest import land_strands
 
 
 @pytest.mark.django_db
@@ -51,6 +52,8 @@ class TestInsertSlackLoopIntoClosure:
 
         self.rp_a = RearPort.objects.create(device=self.dev_a, name="INS-RP-A", type="lc", positions=1)
         self.rp_b = RearPort.objects.create(device=self.dev_b, name="INS-RP-B", type="lc", positions=1)
+        self.fp_a = FrontPort.objects.create(device=self.dev_a, name="INS-FP-A", type="lc")
+        self.fp_b = FrontPort.objects.create(device=self.dev_b, name="INS-FP-B", type="lc")
 
         # Closure device with RearPorts, FrontPorts, PortMappings, Module (tray)
         self.closure = Device.objects.create(
@@ -112,6 +115,9 @@ class TestInsertSlackLoopIntoClosure:
         cable.save()
 
         fc = FiberCable.objects.create(cable=cable, fiber_cable_type=self.fct)
+        # split_cable adopts the far end's ports, so the strands must be linked at both ends.
+        land_strands(fc, [self.fp_a], rear_port=self.rp_a, fk="front_port_a")
+        land_strands(fc, [self.fp_b], rear_port=self.rp_b, fk="front_port_b")
         sl = SlackLoop.objects.create(
             fiber_cable=fc,
             site=self.site_mid,
@@ -122,7 +128,7 @@ class TestInsertSlackLoopIntoClosure:
 
     def _do_insert(self, sl, express=None):
         """Call the service function with standard parameters."""
-        from netbox_fms.views import insert_slack_loop_into_closure
+        from netbox_fms.repair import insert_slack_loop_into_closure
 
         return insert_slack_loop_into_closure(
             slack_loop=sl,
@@ -132,32 +138,30 @@ class TestInsertSlackLoopIntoClosure:
             express_strand_positions=express or set(),
         )
 
-    def test_insert_creates_two_new_cables(self):
+    def test_insert_keeps_original_as_a_half(self):
         old_cable, fc, sl = self._make_cable_and_loop()
-        old_cable_pk = old_cable.pk
+        old_cable_pk, old_fc_pk = old_cable.pk, fc.pk
 
         cable_a, cable_b, fc_a, fc_b, plan = self._do_insert(sl)
 
-        # Old cable should be deleted
-        assert not Cable.objects.filter(pk=old_cable_pk).exists()
-        # Two new cables should exist
-        assert Cable.objects.filter(pk=cable_a.pk).exists()
-        assert Cable.objects.filter(pk=cable_b.pk).exists()
-        assert cable_a.pk != cable_b.pk
-
-    def test_insert_creates_fiber_cables(self):
-        old_cable, fc, sl = self._make_cable_and_loop()
-        old_fc_pk = fc.pk
-
-        cable_a, cable_b, fc_a, fc_b, plan = self._do_insert(sl)
-
-        # Old FiberCable should be deleted (cascade from cable)
-        assert not FiberCable.objects.filter(pk=old_fc_pk).exists()
-        # Two new FiberCables with correct type
-        assert fc_a.fiber_cable_type == self.fct
-        assert fc_b.fiber_cable_type == self.fct
-        assert fc_a.cable == cable_a
+        assert cable_a.pk == old_cable_pk
+        assert fc_a.pk == old_fc_pk
+        assert cable_b.pk != old_cable_pk
         assert fc_b.cable == cable_b
+        assert fc_b.fiber_cable_type == self.fct
+        assert set(cable_a.b_terminations) == {self.closure_rp_a}
+        assert set(cable_b.a_terminations) == {self.closure_rp_b}
+        assert set(cable_b.b_terminations) == {self.rp_b}
+
+    def test_insert_keeps_faults(self):
+        from netbox_fms.models import FiberFault
+
+        old_cable, fc, sl = self._make_cable_and_loop()
+        fault = FiberFault.objects.create(fiber_cable=fc)
+
+        self._do_insert(sl)
+
+        assert FiberFault.objects.filter(pk=fault.pk, fiber_cable=fc).exists()
 
     def test_insert_creates_splice_plan_entries(self):
         old_cable, fc, sl = self._make_cable_and_loop()
@@ -218,7 +222,6 @@ class TestInsertSlackLoopIntoClosure:
 
         _cable_a, _cable_b, _fc_a, _fc_b, plan = self._do_insert(sl)
 
-        assert not Cable.objects.filter(pk=cable.pk).exists()
         authorization = RouteChangeAuthorization.objects.get(circuit=circuit)
         assert authorization.source_type == ContentType.objects.get_for_model(SplicePlan)
         assert authorization.source_id == plan.pk

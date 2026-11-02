@@ -24,7 +24,6 @@ from . import pathways_compat
 from .assignment import (
     acknowledge_route_for,
     assign_paths_for,
-    authorize_route_change,
     circuit_to_change,
     find_assignable_path_groups,
     require_assign_permission,
@@ -151,6 +150,7 @@ from .models import (
     TrayProfile,
     TubeAssignment,
 )
+from .repair import insert_slack_loop_into_closure
 from .services import (
     ASSIGNMENT_REFERENCE_LOOKUPS,
     UNASSIGNED_TRAY_ID,
@@ -166,11 +166,9 @@ from .services import (
     get_or_recompute_diff,
     import_live_state,
     link_cable_topology,
-    protecting_assignments,
     protecting_circuits_by_front_port,
     tray_utilization,
 )
-from .signals import fms_protection_bypass
 from .tables import (
     BufferTubeTable,
     BufferTubeTemplateTable,
@@ -1679,101 +1677,6 @@ class FiberFaultBulkDeleteView(generic.BulkDeleteView):
 # ---------------------------------------------------------------------------
 # Insert Slack Loop into Closure
 # ---------------------------------------------------------------------------
-
-
-def insert_slack_loop_into_closure(slack_loop, closure, a_side_rear_ports, b_side_rear_ports, express_strand_positions):
-    """Split a cable at a slack loop location and connect both halves through a closure."""
-    old_fiber_cable = slack_loop.fiber_cable
-    old_cable = old_fiber_cable.cable
-    fct = old_fiber_cable.fiber_cable_type
-    old_metadata = {
-        "serial_number": old_fiber_cable.serial_number,
-        "install_date": old_fiber_cable.install_date,
-        "notes": old_fiber_cable.notes,
-    }
-
-    # Capture actual endpoint objects (survive cable deletion)
-    old_a_terms = list(old_cable.a_terminations)
-    old_b_terms = list(old_cable.b_terminations)
-    old_cable_attrs = {
-        "type": old_cable.type,
-        "status": old_cable.status,
-        "label": old_cable.label,
-        "color": old_cable.color,
-    }
-
-    with transaction.atomic():
-        # Snapshot for change logging
-        old_cable.snapshot()
-
-        # Circuits riding this cable are re-routed over the two halves and the new splices.
-        riding = {
-            assignment.circuit
-            for assignment in protecting_assignments(
-                "fiber_strand", old_fiber_cable.fiber_strands.values_list("pk", flat=True)
-            ).select_related("circuit")
-        }
-
-        # Delete old cable (cascades FiberCable, strands, etc.); the authorization below covers the circuits
-        with fms_protection_bypass():
-            old_cable.delete()
-
-        # Create Cable A (original A-side -> closure)
-        cable_a = Cable(a_terminations=old_a_terms, b_terminations=a_side_rear_ports, **old_cable_attrs)
-        cable_a.save()
-
-        # Create Cable B (closure -> original B-side)
-        cable_b = Cable(a_terminations=b_side_rear_ports, b_terminations=old_b_terms, **old_cable_attrs)
-        cable_b.save()
-
-        # Create FiberCable instances (auto-instantiates strands)
-        fc_a = FiberCable.objects.create(cable=cable_a, fiber_cable_type=fct, **old_metadata)
-        fc_b = FiberCable.objects.create(cable=cable_b, fiber_cable_type=fct, **old_metadata)
-
-        # Create/get SplicePlan
-        plan, _ = SplicePlan.objects.get_or_create(
-            closure=closure,
-            defaults={"name": f"Plan for {closure.name}"},
-        )
-
-        # The authorization lets the next analysis of each riding circuit accept the new hops. The source is
-        # the splice plan that joins the two halves; it outlives the slack loop deleted below.
-        for circuit in riding:
-            authorize_route_change(circuit, plan)
-
-        # Find FrontPorts mapped to our RearPorts via PortMapping
-        a_front_ports = list(
-            FrontPort.objects.filter(mappings__rear_port__in=a_side_rear_ports).order_by("mappings__rear_port_position")
-        )
-        b_front_ports = list(
-            FrontPort.objects.filter(mappings__rear_port__in=b_side_rear_ports).order_by("mappings__rear_port_position")
-        )
-
-        # Create SplicePlanEntries
-        tray = a_front_ports[0].module if a_front_ports and a_front_ports[0].module else None
-        entries = []
-        for i, (fp_a, fp_b) in enumerate(zip(a_front_ports, b_front_ports, strict=False)):
-            strand_pos = i + 1
-            entry_tray = fp_a.module or tray
-            entries.append(
-                SplicePlanEntry(
-                    plan=plan,
-                    tray=entry_tray,
-                    fiber_a=fp_a,
-                    fiber_b=fp_b,
-                    is_express=strand_pos in express_strand_positions,
-                )
-            )
-        SplicePlanEntry.objects.bulk_create(entries)
-
-        # Create ClosureCableEntry records
-        ClosureCableEntry.objects.create(closure=closure, fiber_cable=fc_a)
-        ClosureCableEntry.objects.create(closure=closure, fiber_cable=fc_b)
-
-        # Delete the SlackLoop
-        slack_loop.delete()
-
-    return cable_a, cable_b, fc_a, fc_b, plan
 
 
 @register_model_view(SlackLoop, "insert")

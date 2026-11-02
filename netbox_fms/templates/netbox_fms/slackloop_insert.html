@@ -14,7 +14,8 @@
                 <p>
                     This will split cable <strong>{{ object.fiber_cable }}</strong> at the slack loop location
                     and connect both halves through the selected closure device.
-                    The original cable will be deleted and replaced with two new cables.
+                    The original cable continues as the A-side half, keeping its record and history;
+                    a new cable is created for the B side.
                 </p>
                 <form method="post">
                     {% csrf_token %}

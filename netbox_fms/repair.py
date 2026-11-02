@@ -1,14 +1,15 @@
-"""Cable repair primitives: cutting a fiber cable at a splice closure."""
+"""Cable repair: cutting a fiber cable at a splice closure."""
 
-from dcim.models import Cable, CableTermination, Device, RearPort
+from dcim.models import Cable, CableTermination, Device, FrontPort, RearPort
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 
-from .bulk import BATCH_SIZE, announce
-from .models import ClosureCableEntry, FiberCable, FiberStrand, TubeAssignment
-from .services import _provision_device_ports, mapped_front_ports, terminated_rear_ports
+from .assignment import authorize_route_change
+from .bulk import BATCH_SIZE, SpliceSpec, announce, create_splices
+from .models import ClosureCableEntry, FiberCable, FiberStrand, SplicePlan, SplicePlanEntry, TubeAssignment
+from .services import _provision_device_ports, mapped_front_ports, protecting_assignments, terminated_rear_ports
 from .signals import fms_portmapping_bypass
 
 # FiberCable fields the new piece of a split cable inherits from the original.
@@ -174,3 +175,62 @@ def split_cable(fiber_cable, closure, *, a_side_rear_ports=None, b_side_rear_por
     for piece in (fiber_cable, new_fc):
         ClosureCableEntry.objects.get_or_create(closure=closure, fiber_cable=piece)
     return new_fc
+
+
+def splice_through(closure, left, right):
+    """Splice ``left`` straight through to ``right`` at ``closure``: strand p to strand p.
+
+    ``left`` ends at the closure (its strands' B-end ports) and ``right``
+    starts there (its strands' A-end ports). Returns the new jumper Cables.
+    """
+    left_ports = dict(left.fiber_strands.values_list("position", "front_port_b"))
+    right_ports = right.fiber_strands.order_by("position").values_list("position", "front_port_a")
+    return create_splices(closure, [SpliceSpec(left_ports[position], port) for position, port in right_ports])
+
+
+@transaction.atomic
+def insert_slack_loop_into_closure(slack_loop, closure, a_side_rear_ports, b_side_rear_ports, express_strand_positions):
+    """Cut a slack loop's cable at ``closure`` and queue the splices that join the halves.
+
+    The cable is split with :func:`split_cable`: the original records stay
+    as the A-side half and a new cable and FiberCable carry the B side.
+    The slack loop is consumed. Returns
+    ``(cable_a, cable_b, fc_a, fc_b, plan)``.
+    """
+    fiber_cable = slack_loop.fiber_cable
+    # Circuits riding the cable are re-routed over the two halves and the new splices.
+    riding = {
+        assignment.circuit
+        for assignment in protecting_assignments(
+            "fiber_strand", fiber_cable.fiber_strands.values_list("pk", flat=True)
+        ).select_related("circuit")
+    }
+
+    new_fc = split_cable(fiber_cable, closure, a_side_rear_ports=a_side_rear_ports, b_side_rear_ports=b_side_rear_ports)
+
+    plan, _ = SplicePlan.objects.get_or_create(closure=closure, defaults={"name": f"Plan for {closure.name}"})
+    # The authorization lets the next analysis of each riding circuit accept the new hops. The source is
+    # the splice plan that joins the two halves; it outlives the slack loop deleted below.
+    for circuit in riding:
+        authorize_route_change(circuit, plan)
+
+    a_front_ports = list(
+        FrontPort.objects.filter(mappings__rear_port__in=a_side_rear_ports).order_by("mappings__rear_port_position")
+    )
+    b_front_ports = list(
+        FrontPort.objects.filter(mappings__rear_port__in=b_side_rear_ports).order_by("mappings__rear_port_position")
+    )
+    tray = a_front_ports[0].module if a_front_ports and a_front_ports[0].module else None
+    SplicePlanEntry.objects.bulk_create(
+        SplicePlanEntry(
+            plan=plan,
+            tray=fp_a.module or tray,
+            fiber_a=fp_a,
+            fiber_b=fp_b,
+            is_express=position in express_strand_positions,
+        )
+        for position, (fp_a, fp_b) in enumerate(zip(a_front_ports, b_front_ports, strict=False), start=1)
+    )
+
+    slack_loop.delete()
+    return fiber_cable.cable, new_fc.cable, fiber_cable, new_fc, plan
