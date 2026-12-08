@@ -2,6 +2,7 @@
 
 from dcim.models import Cable
 from django.core.exceptions import ValidationError
+from django.db.models.signals import post_save
 from django.test import TestCase
 from django.utils import timezone
 
@@ -56,6 +57,24 @@ class TestBroken(EvaluationCase):
         assert (assignment.is_broken, assignment.broken_reason) == (True, AssignmentBrokenReasonChoices.HOPS_CHANGED)
         assert self.circuit.is_broken is True
         assert stats.assignments_broken == 1
+
+    def test_the_circuit_is_saved_once_per_flip_not_once_per_assignment(self):
+        """Every save of the circuit notifies its subscribers, so only a flip may save it (#224)."""
+        saves = []
+
+        def count(**kwargs):
+            saves.append(kwargs["instance"].is_broken)
+
+        post_save.connect(count, sender=FiberCircuit)
+        self.addCleanup(post_save.disconnect, count, sender=FiberCircuit)
+        self.assigned(self.s1)
+        self.assigned(self.s3)
+        self.analyze(chain(self.s1, self.s2), chain(self.s3))  # the first assignment breaks: the circuit flips
+        self.analyze(chain(self.s1, self.s2), chain(self.s3, self.s4))  # the second one breaks too
+        self.analyze(chain(self.s1), chain(self.s3, self.s4))  # one heals, the circuit is still broken
+        assert saves == [True]
+        self.analyze(chain(self.s1), chain(self.s3))  # the last one heals: the circuit clears
+        assert saves == [True, False]
 
     def test_an_unchanged_circuit_logs_nothing(self):
         self.assigned(self.s1)
