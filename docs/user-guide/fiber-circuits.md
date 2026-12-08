@@ -44,7 +44,7 @@ The top-level service object.
 | `description`   | text                   | Free-form description                                              |
 | `strand_count`  | positive int           | Number of paths the circuit may assign                             |
 | `tenant`        | FK -> `tenancy.Tenant` | Optional tenant attribution                                        |
-| `is_broken`     | bool (read-only)       | True while any active assignment is broken; maintained by the analysis |
+| `is_broken`     | bool (read-only)       | True while any active assignment is broken                         |
 | `comments`      | text                   | Long-form notes                                                    |
 
 ### FiberCircuitPath (an assignment)
@@ -163,10 +163,12 @@ the fault heals it automatically on the next analysis.
 
 ### Notifications
 
-The plugin does not send notifications of its own. The circuit is saved
-exactly once when it breaks and once when it clears -- not once per broken
-assignment and not on every analysis run -- so NetBox's own notification
-features see one event per transition. A flip found by the analysis job is
+The plugin does not send notifications of its own. Whatever changes a
+circuit's assignments -- the analysis, acknowledging a route, unassigning a
+path, decommissioning -- saves the circuit for `is_broken` only when the flag
+flips: not once per broken assignment and not on every analysis run. NetBox's
+own notification features therefore see one event when the circuit breaks and
+one when it clears. A flip found by the analysis job is
 logged as the user who ran the job, or as the `analysis_username` service
 user (see [Configuration](../getting-started/configuration.md)).
 
@@ -201,8 +203,8 @@ Conditions for "the circuit broke":
 For "the circuit cleared", create a second rule with the same settings and
 `"value": false`. Each rule fires once per flip and stays silent for every
 other edit of the circuit. Use the **Webhook** or **Script** action type
-instead to page someone or open a ticket; the payload is the circuit as the
-REST API returns it. See NetBox's documentation on
+instead to page someone or open a ticket; the payload's `data` is the circuit
+as the REST API returns it. See NetBox's documentation on
 [event rules](https://netboxlabs.com/docs/netbox/features/event-rules/) and
 [conditions](https://netboxlabs.com/docs/netbox/reference/conditions/).
 
@@ -237,6 +239,8 @@ hops and clears the flags. It does not recover a `path_lost` assignment
 whose path has no hops: that assignment is skipped and stays broken (and so
 does the circuit), and `acknowledged` counts only the assignments accepted.
 Unassign it (delete the assignment) and assign a current path instead.
+Unassigning the last broken assignment clears the circuit right away, without
+waiting for the next analysis.
 
 ---
 
@@ -244,7 +248,8 @@ Unassign it (delete the assignment) and assign a current path instead.
 
 Setting a circuit to `decommissioned` deactivates its assignments (`active`
 becomes false), so nothing they cover is protected any more and the paths can
-be assigned to other circuits. Moving the circuit back out of
+be assigned to other circuits. A broken circuit is cleared, since no active
+assignment is left to hold it broken. Moving the circuit back out of
 `decommissioned` reactivates its assignments and re-evaluates them against
 the current plant (the circuit may come back broken). Reactivation is refused
 while another circuit has since assigned one of the paths.
@@ -400,7 +405,8 @@ API action.
    [notification](#notifications) from a subscription or an event rule).
 2. Open the circuit; each broken assignment shows its `broken_reason`.
 3. If the change is expected, **Acknowledge route**. If a path was lost,
-   unassign it and assign a current path.
+   unassign it and assign a current path. The circuit clears as soon as its
+   last broken assignment is acknowledged or unassigned.
 
 ### Inventory all circuits affected by a planned outage
 
