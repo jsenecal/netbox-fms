@@ -37,6 +37,7 @@ python manage.py migrate
 Copy the plugin's static files into NetBox's `STATIC_ROOT`:
 
 ```bash
+cd /opt/netbox/netbox
 python manage.py collectstatic --no-input
 ```
 
@@ -62,11 +63,11 @@ Log in to NetBox and confirm that the **FMS** menu appears in the sidebar naviga
 2. Migrations have been applied without errors.
 3. The NetBox services have been fully restarted.
 
-Then open the **Splice Editor** tab of a device. If the editor does not render, or FMS pages appear unstyled, the static files have not been collected: run `collectstatic` again and reload the page.
+The splice editor is the quickest check that the static files were collected, but it needs data first: a device only shows its **Splice Editor** tab once it has a splice plan or fiber cables, and a splice plan has a **Visual Editor** tab. If either editor does not render, or FMS pages appear unstyled, the static files have not been collected: run `collectstatic` again and reload the page. The browser's developer console shows the same problem as 404 responses for files under `static/netbox_fms/`.
 
 ## Upgrading
 
-After upgrading the plugin (`pip install --upgrade netbox-fms`), repeat the migration, static file and restart steps. Each release ships new builds of the scripts and stylesheets, so skipping `collectstatic` leaves the browser running the previous version's assets:
+After upgrading the plugin (`pip install --upgrade netbox-fms`), repeat the migration, static file and restart steps. A release may ship new builds of the scripts and stylesheets, so skipping `collectstatic` can leave the browser running the previous version's assets:
 
 ```bash
 cd /opt/netbox/netbox
