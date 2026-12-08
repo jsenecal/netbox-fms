@@ -7,6 +7,7 @@ from django.test import TestCase
 from netbox_fms.choices import AssignmentBrokenReasonChoices, FiberCircuitStatusChoices
 from netbox_fms.models import FiberCable, FiberCableType, FiberCircuit, FiberCircuitPath, hops_to_json
 from netbox_fms.services import broken_circuits_on
+from netbox_fms.tables import FiberCircuitPathTable
 from netbox_fms.template_content import BrokenCircuitAlert
 from tests.conftest import (
     assign_strand_path,
@@ -149,3 +150,12 @@ class TestBrokenCircuitAlert(BrokenCircuitRig):
         assign_strand_path(self.circuit, self.path)
         assert self.alert_for(self.fiber_cable) == ""
 
+
+class TestAssignmentTableBadge(BrokenCircuitRig):
+    def test_broken_assignment_shows_the_badge_with_its_reason(self):
+        assignment = assign_strand_path(self.circuit, self.path, is_broken=True, broken_reason=HOPS_CHANGED)
+        table = FiberCircuitPathTable([assignment])
+        cell = table.rows[0].get_cell("is_broken")
+        assert "fms-badge" in cell
+        assert "Broken" in cell
+        assert assignment.get_broken_reason_display() in cell

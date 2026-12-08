@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Assignment tables (the **Fiber Circuits** tab of a cable and the
+  assignment list) show a **Healthy** / **Broken** / **Inactive** status
+  badge, with the broken reason as tooltip, in place of the plain "Broken"
+  tick (#223).
 - The fiber circuits guide documents how to be notified when a circuit breaks
   or clears: subscribing to the circuit, and example event rules that fire
   once per `is_broken` flip (#224). The plugin relies on NetBox's
