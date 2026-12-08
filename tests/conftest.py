@@ -52,11 +52,12 @@ def call_command_capture(name, *args):
 _fp_counter = 0
 
 
-def render_left_page(extension_cls, obj, path="/"):
-    """Render a PluginTemplateExtension's left_page() for obj outside a full view."""
+def render_extension(extension_cls, obj, hook="left_page", user=None, path="/"):
+    """Render one hook of a PluginTemplateExtension for obj outside a full view."""
     request = RequestFactory().get(path)
+    request.user = user
     extension = extension_cls(context={"object": obj, "request": request, "config": {}})
-    return extension.left_page()
+    return getattr(extension, hook)()
 
 
 def make_infra(prefix):

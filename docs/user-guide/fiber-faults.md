@@ -56,8 +56,10 @@ While a fault is open:
   broken with reason **Fiber faulted** (`faulted`). Acknowledging the route
   does not clear it, because the route itself has not changed.
 
-The circuit's `is_broken` flag flips with it. To be told when that happens,
-see [Notifications](fiber-circuits.md#notifications).
+The circuit's `is_broken` flag flips with it, and the cables, strands and
+devices on its route show a [banner](fiber-circuits.md#banner-on-the-plant)
+naming the circuit. To be told when that happens, see
+[Notifications](fiber-circuits.md#notifications).
 
 ### Resolving heals circuits
 

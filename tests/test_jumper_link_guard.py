@@ -14,7 +14,7 @@ from django.test import TestCase
 from netbox_fms.models import FiberCable, FiberCableType
 from netbox_fms.services import is_intra_closure_jumper
 from netbox_fms.template_content import CableFiberCablePanel
-from tests.conftest import make_closure_with_tray, make_front_port, render_left_page
+from tests.conftest import make_closure_with_tray, make_front_port, render_extension
 
 
 class TestIsIntraClosureJumper(TestCase):
@@ -77,8 +77,8 @@ class TestCablePanelSkipsJumper(TestCase):
 
     def test_no_link_action_for_jumper(self):
         jumper = Cable.objects.create(a_terminations=[self.fp1], b_terminations=[self.fp2], length=0, length_unit="m")
-        assert "Link Fiber Cable" not in render_left_page(CableFiberCablePanel, jumper)
+        assert "Link Fiber Cable" not in render_extension(CableFiberCablePanel, jumper)
 
     def test_link_action_kept_for_topology_cable(self):
         cable = Cable.objects.create(a_terminations=[self.fp1], b_terminations=[self.far_fp])
-        assert "Link Fiber Cable" in render_left_page(CableFiberCablePanel, cable)
+        assert "Link Fiber Cable" in render_extension(CableFiberCablePanel, cable)

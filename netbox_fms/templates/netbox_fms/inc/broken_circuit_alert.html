@@ -1,0 +1,12 @@
+{% load i18n %}
+<div class="alert alert-danger d-flex align-items-center" role="alert">
+    <i class="mdi mdi-alert-circle me-2"></i>
+    <div>
+        {% blocktrans trimmed count counter=circuits|length %}
+            A broken fiber circuit is routed over this object:
+        {% plural %}
+            Broken fiber circuits are routed over this object:
+        {% endblocktrans %}
+        {% for circuit in circuits %}<a href="{{ circuit.get_absolute_url }}" class="alert-link">{{ circuit }}</a>{% if not forloop.last %}, {% endif %}{% endfor %}
+    </div>
+</div>

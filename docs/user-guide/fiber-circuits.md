@@ -161,6 +161,32 @@ transition (see [Notifications](#notifications) below).
 A `faulted` assignment is not cleared by acknowledging the route. Resolving
 the fault heals it automatically on the next analysis.
 
+### Banner on the plant
+
+A broken circuit is announced where the plant is looked at, not only on the
+circuit page. A red banner at the top of the page names each broken circuit
+and links to it on:
+
+- the fiber strands on its route,
+- their fiber cables and the NetBox cables behind them, and plain cables
+  crossed as hops,
+- every device on the route: where a strand lands, where a plain cable
+  terminates and where the path ends. On a device the banner shows on every
+  tab.
+
+The route is the path's current hops together with the hops the circuit was
+assigned on. Plant that dropped out of a changed path, and all the plant of
+a lost path, keep the banner until the route is acknowledged or the path is
+unassigned: that plant is usually where the cut is.
+
+Only circuits you may view are named. Decommissioned circuits and inactive
+assignments raise no banner.
+
+Lists of assignments -- the **Fiber Circuits** tab of a cable, the
+assignment list, the assignments of a fiber path -- show each assignment's
+state as a **Healthy**, **Broken** or **Inactive** badge. Hover a **Broken**
+badge for the reason.
+
 ### Notifications
 
 The plugin does not send notifications of its own. Whatever changes a
@@ -401,8 +427,10 @@ API action.
 
 ### Recover from a broken circuit
 
-1. Find broken circuits (the `is_broken` field on the API, or a
-   [notification](#notifications) from a subscription or an event rule).
+1. Find broken circuits (the `is_broken` field on the API, a
+   [notification](#notifications) from a subscription or an event rule, or
+   the [banner](#banner-on-the-plant) on a cable, strand or device of the
+   route).
 2. Open the circuit; each broken assignment shows its `broken_reason`.
 3. If the change is expected, **Acknowledge route**. If a path was lost,
    unassign it and assign a current path. The circuit clears as soon as its

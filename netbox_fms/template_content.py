@@ -1,6 +1,6 @@
 from netbox.plugins import PluginTemplateExtension
 
-from .services import fiber_cable_for, is_intra_closure_jumper
+from .services import broken_circuits_on, fiber_cable_for, is_intra_closure_jumper
 
 
 class CableFiberCablePanel(PluginTemplateExtension):
@@ -50,4 +50,16 @@ class ModuleTypeTrayProfilePanel(PluginTemplateExtension):
         )
 
 
-template_extensions = [CableFiberCablePanel, ModuleTypeTrayProfilePanel]
+class BrokenCircuitAlert(PluginTemplateExtension):
+    """Banner naming the broken fiber circuits whose route crosses the plant object being viewed."""
+
+    models = ["netbox_fms.fibercable", "netbox_fms.fiberstrand", "dcim.cable", "dcim.device"]
+
+    def alerts(self):
+        circuits = broken_circuits_on(self.context["object"], self.context["request"].user)
+        if not circuits:
+            return ""
+        return self.render("netbox_fms/inc/broken_circuit_alert.html", extra_context={"circuits": circuits})
+
+
+template_extensions = [BrokenCircuitAlert, CableFiberCablePanel, ModuleTypeTrayProfilePanel]

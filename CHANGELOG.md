@@ -13,6 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tenant is assigned to the created device before it is validated, so
   installations that make tenancy mandatory through NetBox custom validators
   can create closures from the wizard (#248).
+- A broken fiber circuit raises a banner on the plant along its route: the
+  fiber strands, their fiber cables and NetBox cables, and every device a
+  strand lands on, a plain cable terminates on or the path ends on. The
+  banner names and links each broken circuit the user may view. The route
+  covers the path's current hops and the hops the circuit was assigned on,
+  so plant that dropped out of a changed or lost path keeps the banner
+  (#223).
 
 ### Changed
 
