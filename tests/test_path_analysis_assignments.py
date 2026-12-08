@@ -8,7 +8,14 @@ from django.utils import timezone
 
 from netbox_fms.assignment import authorize_route_change
 from netbox_fms.choices import AssignmentBrokenReasonChoices, FiberCircuitStatusChoices, PathEndKindChoices
-from netbox_fms.models import FiberCable, FiberCableType, FiberCircuit, FiberStrandPath, RouteChangeAuthorization
+from netbox_fms.models import (
+    FiberCable,
+    FiberCableType,
+    FiberCircuit,
+    FiberCircuitPath,
+    FiberStrandPath,
+    RouteChangeAuthorization,
+)
 from netbox_fms.path_analysis import write_results
 from netbox_fms.path_graph import OPEN_CABLE_END, Chain
 from tests.conftest import assign_strand_path, changes_logged, make_infra, make_strand_path
@@ -111,6 +118,44 @@ class TestBroken(EvaluationCase):
         assignment.refresh_from_db()
         self.circuit.refresh_from_db()
         assert (assignment.is_broken, self.circuit.is_broken) == (False, False)
+
+
+class TestClearedWithoutAnalysis(EvaluationCase):
+    """The circuit's flag follows its active assignments when they go away, not only when the analysis runs (#224)."""
+
+    def lost(self, strand):
+        """Assign a path and lose it: the one kind of break acknowledging cannot recover."""
+        assignment, _path = self.assigned(strand)
+        self.analyze()
+        self.circuit.refresh_from_db()
+        assert self.circuit.is_broken is True
+        return FiberCircuitPath.objects.filter(pk=assignment.pk)
+
+    def test_unassigning_the_last_broken_assignment_clears_the_circuit_with_one_change(self):
+        lost = self.lost(self.s1)
+        assert changes_logged(lost.get().delete)[("fibercircuit", "update")] == 1
+        lost.get().delete()  # the rollback in changes_logged undid it; do it for real
+        self.circuit.refresh_from_db()
+        assert self.circuit.is_broken is False
+
+    def test_unassigning_one_of_two_broken_assignments_leaves_the_circuit_untouched(self):
+        lost = self.lost(self.s1)
+        self.lost(self.s2)
+        assert ("fibercircuit", "update") not in changes_logged(lost.get().delete)
+
+    def test_deleting_a_broken_circuit_does_not_save_it_on_the_way_out(self):
+        self.lost(self.s1)
+        circuits = FiberCircuit.objects.filter(pk=self.circuit.pk)
+        for delete in (lambda: circuits.get().delete(), circuits.delete):
+            assert ("fibercircuit", "update") not in changes_logged(delete)
+
+    def test_decommissioning_a_broken_circuit_clears_it(self):
+        lost = self.lost(self.s1)
+        self.circuit.status = FiberCircuitStatusChoices.DECOMMISSIONED
+        self.circuit.save()
+        assert self.circuit.is_broken is False  # the caller's instance is not left stale
+        self.circuit.refresh_from_db()
+        assert (self.circuit.is_broken, lost.get().active) == (False, False)
 
 
 class TestFaulted(EvaluationCase):
