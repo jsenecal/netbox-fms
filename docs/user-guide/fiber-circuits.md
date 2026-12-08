@@ -155,12 +155,56 @@ or replaced, complete path or not -- marks the assignment broken:
 
 `FiberCircuit.is_broken` is true while any active assignment is broken. It is
 a real field on the circuit, saved with a change-log entry only when it
-flips, so NetBox event rules and webhooks can notify on the transition.
-(Banners and notification screens beyond the field and the change log are
-separate work.)
+flips, so NetBox event rules, webhooks and notifications can react to the
+transition (see [Notifications](#notifications) below).
 
 A `faulted` assignment is not cleared by acknowledging the route. Resolving
 the fault heals it automatically on the next analysis.
+
+### Notifications
+
+The plugin does not send notifications of its own. The circuit is saved
+exactly once when it breaks and once when it clears -- not once per broken
+assignment and not on every analysis run -- so NetBox's own notification
+features see one event per transition. A flip found by the analysis job is
+logged as the user who ran the job, or as the `analysis_username` service
+user (see [Configuration](../getting-started/configuration.md)).
+
+**Subscribing.** A user who clicks **Subscribe** on a circuit's page gets a
+NetBox notification when it breaks and when it clears. The notification is
+NetBox's generic "updated" one: it does not say which way the circuit
+flipped, and any other edit of the circuit sends the same notification.
+NetBox keeps one notification per user and object, so a newer one replaces
+an older one.
+
+**Event rules.** To notify a team about the transition only, create an event
+rule under **Operations > Integrations > Event Rules**:
+
+| Field        | Value                                                    |
+| ------------ | -------------------------------------------------------- |
+| Object types | Fiber circuit                                            |
+| Event types  | Object updated                                           |
+| Conditions   | See below                                                |
+| Action type  | Notification, with the notification group to tell        |
+
+Conditions for "the circuit broke":
+
+```json
+{
+  "and": [
+    {"attr": "is_broken", "op": "changed"},
+    {"attr": "is_broken", "value": true}
+  ]
+}
+```
+
+For "the circuit cleared", create a second rule with the same settings and
+`"value": false`. Each rule fires once per flip and stays silent for every
+other edit of the circuit. Use the **Webhook** or **Script** action type
+instead to page someone or open a ticket; the payload is the circuit as the
+REST API returns it. See NetBox's documentation on
+[event rules](https://netboxlabs.com/docs/netbox/features/event-rules/) and
+[conditions](https://netboxlabs.com/docs/netbox/reference/conditions/).
 
 ### Authorized changes
 
@@ -352,8 +396,8 @@ API action.
 
 ### Recover from a broken circuit
 
-1. Find broken circuits (the `is_broken` field on the API, or an event rule on
-   the circuit update).
+1. Find broken circuits (the `is_broken` field on the API, or a
+   [notification](#notifications) from a subscription or an event rule).
 2. Open the circuit; each broken assignment shows its `broken_reason`.
 3. If the change is expected, **Acknowledge route**. If a path was lost,
    unassign it and assign a current path.
