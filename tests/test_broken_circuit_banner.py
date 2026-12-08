@@ -15,6 +15,7 @@ from tests.conftest import (
     make_cable_between,
     make_closure_pair,
     make_front_port,
+    make_provider_circuit,
     make_strand_path,
     render_extension,
     user_with,
@@ -91,7 +92,7 @@ class TestBrokenCircuitsOnCurrentHops(BrokenCircuitRig):
         FiberCircuit.objects.filter(pk=self.circuit.pk).update(status=FiberCircuitStatusChoices.DECOMMISSIONED)
         assert self.names_on(self.strand) == []  # decommissioned
 
-    def test_circuit_is_named_once_and_circuits_come_by_name(self):
+    def test_circuit_is_named_once(self):
         assign_strand_path(self.circuit, self.path, is_broken=True, broken_reason=HOPS_CHANGED)
         assign_strand_path(self.circuit, self.other_path, is_broken=True, broken_reason=HOPS_CHANGED)
         assert self.names_on(self.fiber_cable) == ["BCB-Circuit"]
@@ -99,8 +100,9 @@ class TestBrokenCircuitsOnCurrentHops(BrokenCircuitRig):
 
     def test_only_circuits_the_user_may_view_are_named(self):
         assign_strand_path(self.circuit, self.path, is_broken=True, broken_reason=HOPS_CHANGED)
-        assign_strand_path(make_circuit("BCB-Hidden"), self.other_path, is_broken=True, broken_reason=HOPS_CHANGED)
-        assert self.names_on(self.fiber_cable) == ["BCB-Circuit", "BCB-Hidden"]
+        # Created second but sorts first: circuits come by name, not in creation order.
+        assign_strand_path(make_circuit("BCB-Alpha"), self.other_path, is_broken=True, broken_reason=HOPS_CHANGED)
+        assert self.names_on(self.fiber_cable) == ["BCB-Alpha", "BCB-Circuit"]
         one = user_with("bcb-one", [(FiberCircuit, ["view"], {"name": "BCB-Circuit"})])
         assert self.names_on(self.fiber_cable, one) == ["BCB-Circuit"]
         assert self.names_on(self.fiber_cable, user_with("bcb-none", [])) == []
@@ -134,6 +136,13 @@ class TestBrokenCircuitsOnAssignedRoute(BrokenCircuitRig):
         assigned = [self.strand, self.fiber_cable, self.fiber_cable.cable, self.patch, self.dev_a, self.dev_c]
         assert [self.names_on(obj) for obj in assigned] == [["BCB-Circuit"]] * len(assigned)
         assert self.names_on(self.other_strand) == []
+
+    def test_provider_circuit_hop_on_the_route_is_skipped(self):
+        # A leased span has no page that carries the banner; the plant on either side of it still does.
+        leased = make_strand_path(self.strand, make_provider_circuit("BCB").circuit, self.patch)
+        assign_strand_path(self.circuit, leased, is_broken=True, broken_reason=HOPS_CHANGED)
+        on_route = [self.strand, self.dev_a, self.dev_b, self.patch, self.dev_c]
+        assert [self.names_on(obj) for obj in on_route] == [["BCB-Circuit"]] * len(on_route)
 
 
 class TestBrokenCircuitAlert(BrokenCircuitRig):
