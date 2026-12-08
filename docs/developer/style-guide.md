@@ -7,6 +7,13 @@ The FMS component library (`fms-components.css`) provides shared UI primitives f
 **Files:**
 - CSS: `netbox_fms/static/netbox_fms/css/fms-components.css`
 - Built output: `netbox_fms/static/netbox_fms/dist/` (via `npm run build`)
+- Vendored D3: `netbox_fms/static/netbox_fms/vendor/d3/` (also via `npm run build`)
+
+D3 is served from the plugin's own static files, never from a CDN, so the
+pages work on a NetBox without internet access. The version is the exact `d3`
+pin in `package.json`; `vendor.cjs` copies `d3.min.js` and the license notices
+out of `node_modules`. To update D3, change the pin, run `npm install` and
+`npm run build`, and commit the refreshed `vendor/d3/` files with it.
 
 SVG-specific styles (strand nodes, splice links, cable labels) live in `splice_editor.css` and are **not** part of this library.
 
