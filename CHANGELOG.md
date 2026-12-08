@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The `fms_splice_closures`, `fms_slack_loops` and `fms_fault_closures`
+  netbox-pathways map layers now pin each object on the pathways `Structure`
+  linked to its `dcim.Location`, and fall back to the site geometry when the
+  object has no location or the location has no structure. Previously every
+  closure and slack loop at a site stacked on the site centroid. Popups and
+  the detail sidebar now show the location. Requires netbox-pathways 0.3.0 or
+  later (#100).
+
+### Fixed
+
+- Slack-loop popups and sidebar titles on the netbox-pathways map were blank:
+  the layer labelled features by a `name` that `SlackLoop` did not have. Loops
+  now expose a read-only `name` matching their display string (#100).
+- The `fms_splice_closures` map layer hid closures that had cable entries but
+  no splice plan yet. A device now appears once it has a splice plan or a
+  closure cable entry (#100).
+
 ## [0.8.0] - 2026-10-27
 
 ### Removed

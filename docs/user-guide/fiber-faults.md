@@ -177,7 +177,9 @@ layers, off by default:
 
 - **Fault Segments (Confirmed)** -- solid red lines along the segment that holds the fault.
 - **Fault Segments (Estimated)** -- dashed red lines.
-- **Faulted Closures** -- points for closures that hold an open fault.
+- **Faulted Closures** -- points for closures that hold an open fault, pinned
+  on the structure linked to the closure's location, or on its site when it has
+  none (see [map layers](../getting-started/configuration.md#where-closures-and-slack-loops-are-pinned)).
 
 Only open faults you may view appear, and popovers name the fault, its cable
 and its location status. The fault page links the segment to the cable's route
