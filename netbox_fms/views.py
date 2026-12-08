@@ -2994,6 +2994,7 @@ class SpliceClosureCreateView(LoginRequiredMixin, View):
                     device_type=form.cleaned_data["device_type"],
                     role=form.cleaned_data["role"],
                     status=form.cleaned_data["status"],
+                    tenant=form.cleaned_data["tenant"],
                     tray_module_type=form.cleaned_data["tray_module_type"],
                     tray_count=form.cleaned_data["tray_count"],
                     basket_module_type=form.cleaned_data["basket_module_type"],
