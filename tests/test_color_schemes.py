@@ -6,6 +6,7 @@ from netbox_fms.constants import (
     COLOR_SCHEME_PALETTES,
     DIN_IEC_60304_COLORS,
     EIA_598_COLORS,
+    FRANCE_TELECOM_COLORS,
     NBR_14771_COLORS,
     get_grouped_color_choices,
     get_strand_color,
@@ -27,7 +28,7 @@ from netbox_fms.models import (
 
 # Expected optgroup labels when no single scheme is selected: every known
 # standard in registry order, then the generic fallback group.
-ALL_SCHEME_GROUP_LABELS = ["EIA/TIA-598", "ABNT NBR 14771", "DIN IEC 60304", "Other"]
+ALL_SCHEME_GROUP_LABELS = ["EIA/TIA-598", "ABNT NBR 14771", "DIN IEC 60304", "France Telecom", "Other"]
 
 
 class TestFiberColorSchemeChoices:
@@ -35,12 +36,14 @@ class TestFiberColorSchemeChoices:
         assert FiberColorSchemeChoices.EIA_598 == "eia_598"
         assert FiberColorSchemeChoices.NBR_14771 == "nbr_14771"
         assert FiberColorSchemeChoices.DIN_IEC_60304 == "din_iec_60304"
+        assert FiberColorSchemeChoices.FRANCE_TELECOM == "france_telecom"
 
     def test_labels(self):
         labels = dict(FiberColorSchemeChoices.CHOICES)
         assert str(labels["eia_598"]) == "EIA/TIA-598"
         assert str(labels["nbr_14771"]) == "ABNT NBR 14771"
         assert str(labels["din_iec_60304"]) == "DIN IEC 60304"
+        assert str(labels["france_telecom"]) == "France Telecom"
 
 
 class TestGetStrandColor:
@@ -83,10 +86,28 @@ class TestGetStrandColor:
                 ],
                 id="din_iec_60304",
             ),
+            pytest.param(
+                FiberColorSchemeChoices.FRANCE_TELECOM,
+                [
+                    ("ff0000", "Red"),
+                    ("0000ff", "Blue"),
+                    ("00ff00", "Green"),
+                    ("ffff00", "Yellow"),
+                    ("ee82ee", "Violet"),
+                    ("ffffff", "White"),
+                    ("ff8000", "Orange"),
+                    ("708090", "Grey"),
+                    ("8b4513", "Brown"),
+                    ("000000", "Black"),
+                    ("00ffff", "Turquoise"),
+                    ("ff69b4", "Pink"),
+                ],
+                id="france_telecom",
+            ),
         ],
     )
     def test_full_sequence(self, scheme, expected):
-        """Each scheme's literal 12-color sequence is the oracle; DIN rows added for issue #107."""
+        """Each scheme's literal 12-color sequence is the oracle; DIN rows added for issue #107, French rows for #245."""
         got = [get_strand_color(pos, scheme) for pos in range(1, 13)]
         assert got == expected
 
@@ -97,11 +118,13 @@ class TestGetStrandColor:
         assert get_strand_color(13, FiberColorSchemeChoices.NBR_14771) == ("00ff00", "Green")
         assert get_strand_color(13, FiberColorSchemeChoices.EIA_598) == ("0000ff", "Blue")
         assert get_strand_color(13, FiberColorSchemeChoices.DIN_IEC_60304) == ("ff0000", "Red")
+        assert get_strand_color(14, FiberColorSchemeChoices.FRANCE_TELECOM) == ("0000ff", "Blue")
 
     def test_palette_registry(self):
         assert COLOR_SCHEME_PALETTES[FiberColorSchemeChoices.EIA_598] is EIA_598_COLORS
         assert COLOR_SCHEME_PALETTES[FiberColorSchemeChoices.NBR_14771] is NBR_14771_COLORS
         assert COLOR_SCHEME_PALETTES[FiberColorSchemeChoices.DIN_IEC_60304] is DIN_IEC_60304_COLORS
+        assert COLOR_SCHEME_PALETTES[FiberColorSchemeChoices.FRANCE_TELECOM] is FRANCE_TELECOM_COLORS
 
 
 def _make_type(model, construction, strand_count, scheme=None):
