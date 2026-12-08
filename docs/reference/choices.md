@@ -27,6 +27,7 @@ a `dcim.Cable` whose `type` is one of: `smf`, `smf-os1`, `smf-os2`,
 |-------|-------|
 | eia_598 | EIA/TIA-598 |
 | nbr_14771 | ABNT NBR 14771 |
+| din_iec_60304 | DIN IEC 60304 |
 
 ## SheathMaterialChoices
 
