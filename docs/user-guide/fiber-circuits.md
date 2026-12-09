@@ -161,6 +161,28 @@ transition (see [Notifications](#notifications) below).
 A `faulted` assignment is not cleared by acknowledging the route. Resolving
 the fault heals it automatically on the next analysis.
 
+### What changed
+
+While a circuit has a broken assignment, its page shows a **Route changes**
+panel: for each broken assignment the reason, and the hops it was assigned
+on lined up against the hops of its path now. The assignment's own page
+shows the same panel for that assignment.
+
+| Mark      | Meaning                                                      |
+| --------- | ------------------------------------------------------------ |
+| Unchanged | The hop is on both sides                                     |
+| Changed   | A different strand, cable or provider circuit took its place |
+| Added     | The path crosses a hop it did not cross when assigned        |
+| Removed   | The assigned hop is no longer on the path                    |
+
+A lost path shows every assigned hop as removed. A faulted path usually
+shows no hop change: the fault is the reason. Where acknowledging will not
+clear the assignment (a faulted or lost path), the panel says so.
+
+The assigned side is a snapshot, so it can name plant that has since been
+removed; such a hop reads as its type and id followed by "(deleted)". A hop
+you may not view reads "Hidden".
+
 ### Banner on the plant
 
 A broken circuit is announced where the plant is looked at, not only on the
@@ -252,8 +274,10 @@ the cut cable. Splice plan authorization is future work.
 
 ### Acknowledging
 
-Anything not authorized stays broken until a user accepts the new route:
-**Acknowledge route** on the circuit's page, or
+Anything not authorized stays broken until a user accepts the new route.
+The [Route changes](#what-changed) panel on the circuit's page shows what
+accepting means: the current hops of each broken assignment replace its
+assigned hops. Then **Acknowledge route** on the circuit's page, or
 
 ```
 POST /api/plugins/fms/fiber-circuits/{id}/acknowledge-route/
@@ -431,7 +455,8 @@ API action.
    [notification](#notifications) from a subscription or an event rule, or
    the [banner](#banner-on-the-plant) on a cable, strand or device of the
    route).
-2. Open the circuit; each broken assignment shows its `broken_reason`.
+2. Open the circuit; the [Route changes](#what-changed) panel shows each
+   broken assignment's reason and which hops were added, removed or changed.
 3. If the change is expected, **Acknowledge route**. If a path was lost,
    unassign it and assign a current path. The circuit clears as soon as its
    last broken assignment is acknowledged or unassigned.
