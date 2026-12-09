@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- France Telecom fiber color scheme -- `FiberCableType.color_scheme` now
+  offers the French operator fiber sequence (Red, Blue, Green, Yellow,
+  Violet, White, Orange, Grey, Brown, Black, Turquoise, Pink) alongside
+  EIA/TIA-598, ABNT NBR 14771 and DIN IEC 60304. The default is unchanged.
+  French micromodules use pale green instead of black at position 10; pick
+  that tube color by hand from the "Other" group of the color picker.
+  Fixes #245.
+
 - The **Add Splice Closure** wizard has an optional **Tenant** field. The
   tenant is assigned to the created device before it is validated, so
   installations that make tenancy mandatory through NetBox custom validators

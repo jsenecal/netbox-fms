@@ -59,10 +59,32 @@ DIN_IEC_60304_COLORS = (
     ("ff69b4", "Pink"),
 )
 
+# French operator fiber color code, as specified by France Telecom (now
+# Orange) and used by French cable makers; no normative standard name is
+# known for it. Same 12 hexes as EIA-598 in a different order, with the
+# DIN names for Grey, Turquoise, and Pink. French micromodules replace the
+# black of position 10 with pale green so a module is never confused with
+# the black fiber; this palette describes strands only and keeps Black.
+FRANCE_TELECOM_COLORS = (
+    ("ff0000", "Red"),
+    ("0000ff", "Blue"),
+    ("00ff00", "Green"),
+    ("ffff00", "Yellow"),
+    ("ee82ee", "Violet"),
+    ("ffffff", "White"),
+    ("ff8000", "Orange"),
+    ("708090", "Grey"),
+    ("8b4513", "Brown"),
+    ("000000", "Black"),
+    ("00ffff", "Turquoise"),
+    ("ff69b4", "Pink"),
+)
+
 COLOR_SCHEME_PALETTES = {
     FiberColorSchemeChoices.EIA_598: EIA_598_COLORS,
     FiberColorSchemeChoices.NBR_14771: NBR_14771_COLORS,
     FiberColorSchemeChoices.DIN_IEC_60304: DIN_IEC_60304_COLORS,
+    FiberColorSchemeChoices.FRANCE_TELECOM: FRANCE_TELECOM_COLORS,
 }
 
 

@@ -241,6 +241,9 @@ builds the display hops of the trace view from a stored path
   the German DIN VDE 0888 fiber sequence built on the IEC 60304 color set
   (Red, Green, Blue, Yellow, White, Grey, Brown, Violet, Turquoise, Black,
   Orange, Pink).
+- **`FRANCE_TELECOM_COLORS`** -- Tuple of 12 `(hex_color, name)` pairs following
+  the French operator fiber sequence (Red, Blue, Green, Yellow, Violet, White,
+  Orange, Grey, Brown, Black, Turquoise, Pink).
 - **`COLOR_SCHEME_PALETTES`** -- Dict mapping scheme choices to color tuples,
   enabling multi-standard support.
 - **`get_strand_color(position, scheme)`** -- Returns the color tuple for a
