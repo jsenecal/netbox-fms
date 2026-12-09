@@ -52,11 +52,12 @@ PLUGINS = [
 ]
 ```
 
-Run migrations and restart NetBox:
+Run migrations, collect static files and restart NetBox:
 
 ```bash
 cd /opt/netbox/netbox
 python manage.py migrate
+python manage.py collectstatic --no-input
 sudo systemctl restart netbox netbox-rq
 ```
 
