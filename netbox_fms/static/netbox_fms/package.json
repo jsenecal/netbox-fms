@@ -1,7 +1,8 @@
 {
   "private": true,
   "scripts": {
-    "build": "node bundle.cjs",
+    "vendor": "node vendor.cjs",
+    "build": "node vendor.cjs && node bundle.cjs",
     "watch": "node bundle.cjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -9,6 +10,7 @@
   },
   "devDependencies": {
     "@types/d3": "^7.4.0",
+    "d3": "7.9.0",
     "esbuild": "^0.28.0",
     "typescript": "~7.0.0",
     "vitest": "^5.0.0"
