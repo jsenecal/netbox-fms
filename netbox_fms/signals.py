@@ -106,18 +106,17 @@ def _portmapping_pre_save(sender, instance, **kwargs):
     _block_external_portmapping_change(instance)
 
 
-def _deletion_originates_from_device(origin):
-    """Return True when a deletion cascade started at a dcim.Device.
+def _deletion_originates_from(origin, model):
+    """Return True when a deletion cascade started at an instance or queryset of ``model``.
 
     ``origin`` is the model instance or queryset ``delete()`` was called on,
-    passed along by Django with every cascaded pre_delete signal.
+    passed along by Django with every cascaded deletion signal.
     """
-    from dcim.models import Device
     from django.db.models import QuerySet
 
-    if isinstance(origin, Device):
+    if isinstance(origin, model):
         return True
-    return isinstance(origin, QuerySet) and origin.model is Device
+    return isinstance(origin, QuerySet) and origin.model is model
 
 
 def _portmapping_pre_delete(sender, instance, origin=None, **kwargs):
@@ -129,7 +128,9 @@ def _portmapping_pre_delete(sender, instance, origin=None, **kwargs):
     another device's mappings). Any other origin -- the mapping itself, or
     a port being deleted out from under it -- stays blocked.
     """
-    if _deletion_originates_from_device(origin):
+    from dcim.models import Device
+
+    if _deletion_originates_from(origin, Device):
         return
     # The mapping cascades from its front port, and this receiver fires before the port's own: refuse
     # on the assignment first so the caller learns which circuits hold the port.
@@ -521,16 +522,23 @@ def _tube_assignment_post_delete(sender, instance, **kwargs):
     _relabel_for_tube_assignment(instance)
 
 
-def _fiber_circuit_path_post_delete(sender, instance, **kwargs):
-    """Resync the owning circuit's provider-circuit projection.
+def _fiber_circuit_path_post_delete(sender, instance, origin=None, **kwargs):
+    """Resync what the owning circuit derives from its assignments: the broken flag and the provider circuits.
 
-    The projection is derived from the hops of the circuit's active
-    assignments; unassigning a path would otherwise leave it stale.
+    Unassigning is the only way out for an assignment whose path was lost, so
+    the flag has to follow it here; the analysis never sees the circuit again
+    once its last assignment is gone. Nothing is synced when the circuit is
+    the one being deleted: saving a row on its way out would log and notify a
+    change nobody can act on.
     """
     from .models import FiberCircuit
+    from .path_analysis import sync_circuit_broken
 
+    if _deletion_originates_from(origin, FiberCircuit):
+        return
     circuit = FiberCircuit.objects.filter(pk=instance.circuit_id).first()
     if circuit is not None:
+        sync_circuit_broken(circuit)
         circuit.sync_provider_circuits()
 
 
