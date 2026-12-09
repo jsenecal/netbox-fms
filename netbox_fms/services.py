@@ -1388,8 +1388,12 @@ def create_splice_closure(
     basket_module_type=None,
     basket_count=0,
     location=None,
+    tenant=None,
 ):
     """Create a splice closure Device with tray (and optional basket) modules.
+
+    The tenant is set on the Device before validation so that custom
+    validators which make tenancy mandatory see it.
 
     All objects are full_clean()ed; any failure rolls back the entire closure.
     Returns the created Device.
@@ -1401,6 +1405,7 @@ def create_splice_closure(
         device_type=device_type,
         role=role,
         status=status,
+        tenant=tenant,
     )
     device.full_clean()
     device.save()

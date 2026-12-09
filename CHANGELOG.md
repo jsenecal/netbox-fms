@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The **Add Splice Closure** wizard has an optional **Tenant** field. The
+  tenant is assigned to the created device before it is validated, so
+  installations that make tenancy mandatory through NetBox custom validators
+  can create closures from the wizard (#248).
+
 ### Changed
 
 - The `fms_splice_closures`, `fms_slack_loops` and `fms_fault_closures`

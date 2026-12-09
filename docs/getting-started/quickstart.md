@@ -56,6 +56,7 @@ Navigate to **FMS > Add Splice Closure**. The wizard creates the device and
 its trays in one atomic action:
 
 1. Enter the device name (e.g., "Closure-A"), site, device type, and role.
+   Optionally pick a tenant to assign to the device.
 2. Pick the splice tray type and how many trays the closure holds; the
    wizard creates a "Tray 1..N" module bay with an installed tray module for
    each.

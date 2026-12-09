@@ -3,8 +3,9 @@
 from dcim.models import Device, DeviceRole, DeviceType, Manufacturer, Module, ModuleBay, ModuleType, Site
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
+from tenancy.models import Tenant
 
 from netbox_fms.choices import TrayRoleChoices
 from netbox_fms.forms import SpliceClosureCreateForm
@@ -67,6 +68,25 @@ class TestCreateSpliceClosure(TestCase):
             basket_count=2,  # ignored without basket_module_type
         )
         assert not ModuleBay.objects.filter(device=device, name__startswith="Basket").exists()
+
+    @override_settings(CUSTOM_VALIDATORS={"dcim.device": [{"tenant": {"required": True}}]})
+    def test_tenant_is_set_before_the_device_is_validated(self):
+        """Issue #248: installations that make tenancy mandatory through custom
+        validators must be able to create a closure, so the tenant has to be on
+        the Device when full_clean() runs, not patched on afterwards."""
+        tenant = Tenant.objects.create(name="Wizard Tenant", slug="wizard-tenant")
+        device = create_splice_closure(
+            name="Closure-W4",
+            site=self.site,
+            device_type=self.device_type,
+            role=self.role,
+            status="active",
+            tray_module_type=self.tray_mt,
+            tray_count=1,
+            tenant=tenant,
+        )
+        device.refresh_from_db()
+        assert device.tenant == tenant
 
     def test_validation_failure_creates_nothing(self):
         create_splice_closure(
@@ -175,11 +195,13 @@ class TestSpliceClosureCreateView(TestCase):
         User = get_user_model()
         admin = User.objects.create_superuser("wizard-admin", "a@test.com", "password")
         self.client.force_login(admin)
+        tenant = Tenant.objects.create(name="View Tenant", slug="view-tenant")
         response = self.client.post(
             self.url,
             {
                 "name": "Closure-V1",
                 "site": self.site.pk,
+                "tenant": tenant.pk,
                 "device_type": self.device_type.pk,
                 "role": self.role.pk,
                 "status": "active",
@@ -189,6 +211,7 @@ class TestSpliceClosureCreateView(TestCase):
             },
         )
         device = Device.objects.get(name="Closure-V1")
+        assert device.tenant == tenant
         assert ModuleBay.objects.filter(device=device).count() == 2
         assert response.status_code == 302
         assert response.url.endswith(f"/dcim/devices/{device.pk}/fiber-overview/")
