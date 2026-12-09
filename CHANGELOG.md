@@ -42,6 +42,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Insert into Splice Closure** on a slack loop works differently (#221).
+  Upgrade notes:
+
+    - The original cable record is kept as the A-side half and a new cable
+      carries the B side. The cable used to be deleted and replaced by two new
+      ones, which took its faults, slack loops and route with it. They now
+      follow the half they lie on: other slack loops by their marks, open
+      faults by their distance, mark or end closure (strands re-mapped,
+      distance re-based), and netbox-pathways route segments by where the
+      closure sits on the route. When the closure's location is not on
+      exactly one segment boundary the form asks where the route is cut.
+    - The loop is the cut: the A half ends at the loop's start mark and the B
+      half begins at its end mark, and both get a length when the cable has a
+      start mark. A loop whose marks lie outside the cable's marks is refused.
+    - The splices between the halves are made live at once, and a new archived
+      splice plan records them (express positions flagged). Entries are no
+      longer added to a plan of the closure for a later apply. A closure with
+      a draft, pending or approved plan is refused: import the live state into
+      that plan or archive it first. A splice on ports outside any tray cannot
+      be recorded and is counted in a warning.
+    - The cable's strands must be linked to ports at both ends.
+    - It needs permissions it did not check before: `change` on the fiber
+      cable, `add` on cables, rear ports, front ports and fiber cables,
+      `approve_spliceplan` (the splices bypass a plan review) and `delete` on
+      the slack loop. Closure choices are limited to devices the user may
+      change.
+
+- A cable cut queues each device once for path analysis, with the new reason
+  `repair`, instead of one queue row per saved cable, port and strand (#226).
+
 - The fiber circuits guide documents how to be notified when a circuit breaks
   or clears: subscribing to the circuit, and example event rules that fire
   once per `is_broken` flip (#224). The plugin relies on NetBox's
@@ -69,6 +99,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Inactive in place of a boolean (#223).
 
 ### Fixed
+
+- A fault's location mark is checked against the cable's sheath marks only
+  when the mark is new or changed. A fault whose mark fell outside marks that
+  were shortened later could no longer be saved, not even to resolve it
+  (#221).
 
 - A broken fiber circuit now clears when its last broken assignment is
   unassigned and when it is decommissioned. `is_broken` used to stay true

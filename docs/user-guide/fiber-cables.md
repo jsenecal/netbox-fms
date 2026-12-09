@@ -221,6 +221,62 @@ The service handles two paths:
 
 ---
 
+## Inserting a Slack Loop into a Closure
+
+**Insert into Splice Closure** on a slack loop's page cuts the cable at the
+loop and joins the two halves in a closure. Pick the closure and, for each
+half, the closure rear ports it lands on; together they must map exactly one
+front port per strand.
+
+What it does, in one transaction:
+
+- **The original record is the A-side half.** The Cable and FiberCable keep
+  their A end and move their B end to the closure, so the change log, circuit
+  history and everything else attached to the record stay with it. A new
+  Cable and FiberCable of the same type run from the closure to the old B-end
+  device and take over its ports, gland entry and tube assignments there.
+- **The loop is the cut.** The A half ends at the loop's start mark and the B
+  half begins at its end mark. When the cable has a start mark, both halves
+  also get a length. The slack loop is consumed.
+- **The splices are live.** Every strand is spliced straight through to its
+  counterpart, and NetBox cable paths trace across the closure immediately.
+  A new **archived** splice plan records the joints; positions listed under
+  *Express Strand Positions* are flagged express on its entries. A splice
+  whose ports are both outside any tray cannot be recorded and is reported in
+  a warning.
+- **What hangs off the cable follows the halves.** Other slack loops go to the
+  half their marks lie on. Open faults go to the half they lie on, by their
+  distance, else their mark, else the end closure they sit at: a fault that
+  moves to the B half has its strands re-mapped by position and its distance
+  re-based to the new A end, and its OTDR evidence is left as shot. A fault
+  that cannot be placed stays on the original record. With netbox-pathways,
+  the route segments past the closure move to the B half (rows are moved, so
+  lashing and comments are kept) and both routes are renumbered.
+- **Circuits riding the cable are authorized** to follow the new hops; see
+  [Authorized changes](fiber-circuits.md#authorized-changes).
+
+The insertion is refused, with every reason listed and nothing written, when:
+
+- a strand of the cable is not linked to a port at both ends;
+- the closure already terminates the cable, or the chosen rear ports are not
+  on it or do not map one port per strand;
+- the closure has a splice plan that is not archived (import the live state
+  into that plan or archive it first: the new live splices would contradict
+  it);
+- the loop's marks lie outside the cable's marks;
+- the closure cannot be placed on the cable's route. The closure sits on the
+  route where its location (or a parent location) is a pathways structure at
+  exactly one boundary between two segments. Otherwise choose the place under
+  **Route split**: before or after a segment, or inside one, in which case
+  that segment stays with the A half and the B half gets a copy of it.
+
+Permissions: `change` on the fiber cable; `add` on cables, rear ports, front
+ports (dcim) and fiber cables; `approve_spliceplan`, because the splices go
+live without a plan review; and `delete` on the slack loop. The closure
+choices are limited to devices you may change.
+
+---
+
 ## Cable Profiles
 
 NetBox's built-in cable profiles cap at 16 positions (`Single1C16P`). Fiber
