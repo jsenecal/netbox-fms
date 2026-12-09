@@ -25,6 +25,7 @@ from .models import ClosureCableEntry, FiberCable, FiberStrand, SplicePlan, Spli
 from .path_queue import collecting
 from .repair_place import (
     Cuts,
+    change_logged,
     cut_position,
     device_nodes,
     length_after,
@@ -209,10 +210,7 @@ def reterminate_end(fiber_cable, end, closure, *, rear_ports=None, length=None, 
         cable.length, cable.length_unit = length, _length_unit(cable)
         _terminate(cable, end, _closure_end(fiber_cable, closure, fk_field, rear_ports))
     if marks:
-        fiber_cable.snapshot()
-        for name, value in marks.items():
-            setattr(fiber_cable, name, value)
-        fiber_cable.save()
+        change_logged(fiber_cable, **marks)
     return freed
 
 

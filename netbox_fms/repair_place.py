@@ -118,7 +118,7 @@ def fault_side(fault, cuts, a_device_id, b_device_id):
     return {a_device_id: A, b_device_id: B}.get(fault.located_at_id, UNKNOWN)
 
 
-def _change(obj, **fields):
+def change_logged(obj, **fields):
     """Set fields on a change-logged object and save it."""
     obj.snapshot()
     for name, value in fields.items():
@@ -158,7 +158,7 @@ def redistribute_to_tail(fiber_cable, tail, cuts, b_device_id):
     """
     for loop in fiber_cable.slack_loops.all():
         if classify((loop.start_mark, loop.end_mark), cuts, "mark") == B:
-            _change(loop, fiber_cable=tail)
+            change_logged(loop, fiber_cable=tail)
     for fault in fiber_cable.faults.open():
         if fault_side(fault, cuts, None, b_device_id) == B:
             move_fault(fault, tail, cuts.b)
@@ -246,7 +246,7 @@ def move_route_tail(cut, cable_id, tail_cable_id):
         )
     # The tail has no other segments, so the moved rows cannot collide on (cable, sequence).
     for sequence, pk in enumerate(cut.moved, start=copies + 1):
-        _change(segments[pk], cable_id=tail_cable_id, sequence=sequence)
+        change_logged(segments[pk], cable_id=tail_cable_id, sequence=sequence)
     for sequence, segment in enumerate(CableSegment.objects.route_of(cable_id), start=1):
         if segment.sequence != sequence:
-            _change(segment, sequence=sequence)
+            change_logged(segment, sequence=sequence)
