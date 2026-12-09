@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The installation instructions (README, docs home page and the Installation
+  guide) now include the `python manage.py collectstatic --no-input` step.
+  Without it the splice editor and trace view load without their scripts and
+  stylesheets on a production install. The Installation guide also gains an
+  "Upgrading" section, since the step should be repeated after each plugin
+  upgrade: a release may ship new builds of those assets (#246).
+
 ## [0.8.0] - 2026-10-27
 
 ### Removed
