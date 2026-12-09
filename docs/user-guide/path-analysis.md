@@ -47,10 +47,15 @@ keys and assigned-hop snapshots ignore it, so re-making a jumper between the
 same two ports updates the index without touching any assignment. The cord
 from a path end onto an equipment interface is not recorded.
 
-The index arrived after the paths themselves. On upgrade the plugin enqueues
-one reconcile after `migrate` when assignments exist and the index is empty;
-run `python manage.py reconcile_fiber_paths` to fill it without waiting for a
-worker.
+The index arrived after the paths themselves, and only a reconcile run by a
+version that knows it fills it. On upgrade the plugin enqueues one reconcile
+after `migrate` when assignments exist and the index is empty. That job fills
+the index only when the worker that runs it was started on the new version: a
+worker left running during `migrate` still has the old code loaded, completes
+the job without writing the index, and the next reconcile is the scheduled
+one. After restarting the services, unless the worker was stopped during
+`migrate`, run `python manage.py reconcile_fiber_paths`. Until the index is
+filled, patch cords and jumpers on assigned routes are not protected.
 
 ---
 

@@ -95,10 +95,12 @@ def path_ids_through_devices(device_ids):
     ids = list(device_ids)
     if not ids:
         return set()
-    condition = Q()
+    # One query per lookup: a single filter over all of them would join the hops and the via cables
+    # of every path against each other.
+    found = set()
     for lookup in PATH_DEVICE_LOOKUPS:
-        condition |= Q(**{f"{lookup}__in": ids})
-    return set(FiberStrandPath.objects.filter(condition).values_list("pk", flat=True).distinct())
+        found |= set(FiberStrandPath.objects.filter(**{f"{lookup}__in": ids}).values_list("pk", flat=True))
+    return found
 
 
 def device_ids_on_paths(device_ids=None):
@@ -139,7 +141,7 @@ def _hop_rows(path, chain):
 def _via_rows(path, chain):
     return [
         FiberStrandPathViaCable(path=path, cable_id=cable_id, front_port_a_id=fp_a, front_port_b_id=fp_b)
-        for cable_id, fp_a, fp_b in chain.via
+        for cable_id, fp_a, fp_b in dict.fromkeys(chain.via)
     ]
 
 

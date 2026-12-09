@@ -30,6 +30,7 @@ from tests.conftest import (
     assign_strand_path,
     connect_front_ports,
     make_closure_pair,
+    make_front_port,
     make_infra,
     make_patched_route,
     saves_seen,
@@ -311,6 +312,41 @@ class TestViaCableRows(TestCase):
         assert path.end_b_port_id is None
         assert path_ids_through_devices([rig.dev_b.pk]) == {path.pk}
         assert rig.dev_b.pk in device_ids_on_paths()
+
+
+class TestViaCableWithSeveralTerminations(TestCase):
+    """A front-to-front cable that lands on several ports gives a path more than one via row (#241)."""
+
+    def test_a_path_through_both_legs_of_one_cable_is_stored_and_protects_every_port(self):
+        from dcim.models import CableTermination
+        from django.contrib.contenttypes.models import ContentType
+
+        from netbox_fms.services import protecting_assignments
+
+        pair = make_closure_pair("WRY")
+        fct = FiberCableType.objects.create(
+            manufacturer=pair.mfr, model="WRY-2", strand_count=2, construction="tight_buffer"
+        )
+        fiber_cable, _ = create_closure_cable(device_a=pair.dev_a, device_b=pair.dev_b, fiber_cable_type=fct)
+        first, second = fiber_cable.fiber_strands.order_by("position")
+        common = make_front_port(pair.dev_b, "WRY-common")
+        fp_ct = ContentType.objects.get_for_model(common)
+        y_cable = Cable.objects.create()
+        for end, port in (("A", common), ("B", first.front_port_b), ("B", second.front_port_b)):
+            CableTermination.objects.create(
+                cable=y_cable, cable_end=end, termination_type=fp_ct, termination_id=port.pk
+            )
+
+        path = analyzed_path(first)
+
+        assert path.via_refs() == {
+            (y_cable.pk, common.pk, first.front_port_b_id),
+            (y_cable.pk, common.pk, second.front_port_b_id),
+        }
+        circuit = FiberCircuit.objects.create(name="WRY-C", strand_count=1, status=FiberCircuitStatusChoices.ACTIVE)
+        assignment = assign_strand_path(circuit, path)
+        for port_id in (common.pk, first.front_port_b_id, second.front_port_b_id):
+            assert list(protecting_assignments("front_port", [port_id])) == [assignment]
 
 
 class TestAnalysisLock(WriterCase):

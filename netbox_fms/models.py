@@ -2485,7 +2485,9 @@ class FiberStrandPathViaCable(models.Model):
 
     Written by path analysis next to the hops and read only by protection.
     The two ports are the cable's own A and B ends, whichever way the path
-    runs, so the row is the same for a path and its reverse.
+    runs, so the row is the same for a path and its reverse. A cable with
+    several terminations on one end can carry a path through more than one
+    pair of its ports, so a row is one such pair, not one cable.
     """
 
     path = models.ForeignKey(
@@ -2512,7 +2514,10 @@ class FiberStrandPathViaCable(models.Model):
     class Meta:
         ordering = ("path", "pk")
         constraints = [
-            models.UniqueConstraint(fields=["path", "cable"], name="fiberstrandpathviacable_unique_cable"),
+            models.UniqueConstraint(
+                fields=["path", "cable", "front_port_a", "front_port_b"],
+                name="fiberstrandpathviacable_unique_leg",
+            ),
         ]
 
     def __str__(self):

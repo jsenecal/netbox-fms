@@ -10,7 +10,8 @@ from netbox_fms.path_analysis import run_reconcile, try_analysis_lock
 class Command(BaseCommand):
     help = (
         "Analyze the whole fiber plant and rebuild the stored fiber paths and their via-cable index. "
-        "Run it after an upgrade that adds either, when no worker is there to run the reconcile job."
+        "Run it after an upgrade that adds either, once the services are restarted: a worker left running "
+        "during migrate reconciles with the old code and fills neither."
     )
 
     def handle(self, *args, **options):

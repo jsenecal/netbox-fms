@@ -110,6 +110,11 @@ def seed_via_cables_after_migrate(sender, using=DEFAULT_DB_ALIAS, **kwargs):
     is not left to the next scheduled reconcile. An assignment of any state
     counts: an inactive one can be activated without a new analysis.
 
+    This is best effort. A worker that was left running during ``migrate``
+    takes the job with the previous version of the plugin loaded and fills
+    nothing; the upgrade note therefore asks for ``reconcile_fiber_paths``
+    after the services are restarted.
+
     A failure to enqueue (no Redis during ``migrate``) is logged, never
     raised: it must not fail the migration.
     """

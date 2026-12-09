@@ -21,7 +21,7 @@ class Migration(migrations.Migration):
             ],
             options={
                 'ordering': ('path', 'pk'),
-                'constraints': [models.UniqueConstraint(fields=('path', 'cable'), name='fiberstrandpathviacable_unique_cable')],
+                'constraints': [models.UniqueConstraint(fields=('path', 'cable', 'front_port_a', 'front_port_b'), name='fiberstrandpathviacable_unique_leg')],
             },
         ),
     ]

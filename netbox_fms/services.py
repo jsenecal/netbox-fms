@@ -1276,11 +1276,16 @@ def active_assignments(user=None):
 
 
 def protecting_assignments(reference, ids, user=None):
-    """Active assignments whose path touches any of the referenced objects, in one indexed query."""
+    """Active assignments whose path touches any of the referenced objects, in one indexed query.
+
+    Each lookup is its own subquery: a single filter over all of them would
+    join the hops and the via cables of a path against each other.
+    """
+    ids = list(ids)
     condition = Q()
     for lookup in ASSIGNMENT_REFERENCE_LOOKUPS[reference]:
-        condition |= Q(**{f"{lookup}__in": list(ids)})
-    return active_assignments(user).filter(condition).distinct()
+        condition |= Q(pk__in=FiberCircuitPath.objects.filter(**{f"{lookup}__in": ids}).values("pk"))
+    return active_assignments(user).filter(condition)
 
 
 def _reference_rows(reference, ids, user):

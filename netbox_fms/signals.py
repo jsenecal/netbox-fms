@@ -143,12 +143,14 @@ def _portmapping_pre_delete(sender, instance, origin=None, **kwargs):
 
 
 def _mapping_delete_subject(mapping, origin):
-    """Name the port a refused mapping delete started from: the rear port when that is being deleted."""
-    from dcim.models import RearPort
+    """Name what a refused mapping delete started from: its rear port, its front port or the mapping itself."""
+    from dcim.models import PortMapping, RearPort
 
-    if issubclass(_deletion_origin_model(origin), RearPort):
+    origin_model = _deletion_origin_model(origin)
+    if issubclass(origin_model, RearPort):
         return f"rear port {mapping.rear_port} on {mapping.rear_port.device}"
-    return f"front port {mapping.front_port} on {mapping.front_port.device}"
+    front_port = f"front port {mapping.front_port} on {mapping.front_port.device}"
+    return f"the port mapping of {front_port}" if issubclass(origin_model, PortMapping) else front_port
 
 
 def _invalidate_plans_for_cable(cable):

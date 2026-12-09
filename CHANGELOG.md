@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrade note.** Migration 0043 only creates the empty via-cable index;
+a fiber path reconcile run by the new version fills it. Until then patch
+cords, jumpers and the ports behind them are as unprotected as before the
+upgrade, while the assignments look healthy. After `migrate`, the plugin
+enqueues one reconcile when assignments exist and the index is empty, but
+that job only fills the index when the worker that picks it up already runs
+the new version. A worker left running during `migrate` (the usual order of
+a NetBox upgrade, where the services are restarted last) still has the old
+code loaded: its reconcile completes without filling anything, and the next
+one is the scheduled run, up to `path_reconcile_interval_minutes` later. So
+after restarting the services, unless you know the worker was stopped during
+`migrate`, run:
+
+```bash
+python manage.py reconcile_fiber_paths
+```
+
 ### Fixed
 
 - Circuit protection covers the whole route (#241). An active assignment now
@@ -32,14 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without a check.
 - The refusal to delete a port mapping of an assigned route names the port
   being deleted and its device ("rear port RP1 on Panel B") instead of a
-  front port id.
-- **Upgrade note.** Migration 0043 only creates the empty via-cable table.
-  After `migrate`, the plugin enqueues one fiber path reconcile when
-  assignments exist and the index is empty. Patch cords, jumpers and the
-  ports behind them are protected once a worker has run that job; until then
-  they are as unprotected as before the upgrade, while the assignments look
-  healthy. To close the gap at once, or when no worker is running, run
-  `python manage.py reconcile_fiber_paths`.
+  front port id. Deleting the mapping itself is refused as "the port mapping
+  of front port ...".
 
 ## [0.8.0] - 2026-10-27
 

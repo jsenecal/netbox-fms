@@ -241,6 +241,12 @@ class TestViaCableProtection(TestCase):
         error = self.refused(self.rig.b1)
         assert error.args[0].startswith(f"Cannot delete front port {self.rig.b1.name} on {self.rig.dev_b.name}:")
 
+    def test_a_refused_port_mapping_is_named_as_a_mapping(self):
+        error = self.refused(PortMapping.objects.get(front_port=self.rig.b1))
+        assert error.args[0].startswith(
+            f"Cannot delete the port mapping of front port {self.rig.b1.name} on {self.rig.dev_b.name}:"
+        )
+
     def test_the_equipment_cord_on_a_terminated_end_deletes(self):
         assert self.path.end_b_port_id == self.rig.d1.pk
         self.equipment_cord.delete()
