@@ -615,6 +615,20 @@ def make_route(cable, lengths, *, set_length=True, reverse=()):
     return segments
 
 
+def make_routed_fiber_cable(label, a_device, b_device, fiber_cable_type, lengths, *, length=None, **fields):
+    """A FiberCable on a new cable between two devices, routed through one pathway per entry in lengths.
+
+    length is the dcim Cable's length in m; fields go to the FiberCable. Returns the FiberCable and its
+    CableSegments in route order.
+    """
+    from netbox_fms.models import FiberCable
+
+    fiber_cable = FiberCable.objects.create(
+        cable=make_cable_between(label, a_device, b_device, length), fiber_cable_type=fiber_cable_type, **fields
+    )
+    return fiber_cable, make_route(fiber_cable.cable, lengths)
+
+
 def create_fault_with_location(**fields):
     """Create a FiberFault, then write its location state straight to the row.
 

@@ -76,6 +76,7 @@ PLUGINS = ["netbox_fms"]
 ```bash
 cd /opt/netbox/netbox
 python manage.py migrate
+python manage.py collectstatic --no-input
 sudo systemctl restart netbox netbox-rq
 ```
 

@@ -24,6 +24,18 @@ after restarting the services, unless you know the worker was stopped during
 python manage.py reconcile_fiber_paths
 ```
 
+### Changed
+
+- Applying a splice plan that would delete a splice jumper or patch cord of
+  an active assignment is refused (HTTP 409 from the `apply` action, an error
+  message on the closure Pending Work tab) and nothing is applied. This
+  includes a live splice the plan merely leaves out, which used to be removed
+  without a check.
+- The refusal to delete a port mapping of an assigned route names the port
+  being deleted and its device ("rear port RP1 on Panel B") instead of a
+  front port id. Deleting the mapping itself is refused as "the port mapping
+  of front port ...".
+
 ### Fixed
 
 - Circuit protection covers the whole route (#241). An active assignment now
@@ -40,17 +52,12 @@ python manage.py reconcile_fiber_paths
   protected cable to other ports is still allowed and shows up as a broken
   assignment after the next analysis.
 
-### Changed
-
-- Applying a splice plan that would delete a splice jumper or patch cord of
-  an active assignment is refused (HTTP 409 from the `apply` action, an error
-  message on the closure Pending Work tab) and nothing is applied. This
-  includes a live splice the plan merely leaves out, which used to be removed
-  without a check.
-- The refusal to delete a port mapping of an assigned route names the port
-  being deleted and its device ("rear port RP1 on Panel B") instead of a
-  front port id. Deleting the mapping itself is refused as "the port mapping
-  of front port ...".
+- The installation instructions (README, docs home page and the Installation
+  guide) now include the `python manage.py collectstatic --no-input` step.
+  Without it the splice editor and trace view load without their scripts and
+  stylesheets on a production install. The Installation guide also gains an
+  "Upgrading" section, since the step should be repeated after each plugin
+  upgrade: a release may ship new builds of those assets (#246).
 
 ## [0.8.0] - 2026-10-27
 
