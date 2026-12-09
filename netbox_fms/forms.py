@@ -87,6 +87,7 @@ from .models import (
     apply_user_located_at,
     validate_fault_strands,
 )
+from .repair import repair_closures
 from .services import import_live_state
 
 # ---------------------------------------------------------------------------
@@ -1420,6 +1421,12 @@ class InsertSlackLoopForm(forms.Form):
         label=_("Express Strand Positions"),
         help_text=_("Comma-separated strand positions that pass through without splicing (e.g., '1,2,3')."),
     )
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["closure"].queryset = repair_closures(user)
+        for name in ("a_side_rear_ports", "b_side_rear_ports"):
+            self.fields[name].queryset = RearPort.objects.restrict(user, "view")
 
     def clean_express_strand_positions(self):
         value = self.cleaned_data.get("express_strand_positions", "")

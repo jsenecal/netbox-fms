@@ -3,28 +3,28 @@
 from decimal import Decimal
 
 from dcim.models import CableTermination, RearPort
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import Http404
 from django.test import TestCase
 
 from netbox_fms.models import (
-    BufferTubeTemplate,
     ClosureCableEntry,
     FiberCable,
-    FiberCableType,
     FiberFault,
     FiberStrand,
     TubeAssignment,
 )
-from netbox_fms.repair import check_split, split_cable
-from netbox_fms.services import create_closure_cable
+from netbox_fms.repair import check_split, fiber_cable_to_repair, split_cable
 from tests.conftest import (
+    REPAIR_GRANTS,
     connect_front_ports,
     make_closure,
-    make_closure_pair,
     make_front_port,
     make_mapped_rear_ports,
     make_tray_module,
     make_tray_type,
+    make_x_to_y_cable,
+    user_with,
 )
 
 
@@ -35,24 +35,8 @@ def _end_rear_ports(cable, end):
 class SplitCableTests(TestCase):
     @classmethod
     def setUpTestData(cls):
-        pair = make_closure_pair("SPLT")
-        cls.x, cls.y = pair.dev_a, pair.dev_b
+        pair = make_x_to_y_cable(cls, "SPLT")
         cls.closure = make_closure("SPLTC").closure
-        fct = FiberCableType.objects.create(
-            manufacturer=pair.mfr, model="SPLT-LT12", strand_count=12, construction="loose_tube"
-        )
-        for i in (1, 2):
-            BufferTubeTemplate.objects.create(fiber_cable_type=fct, name=f"T{i}", position=i, fiber_count=6)
-        cls.fc, _ = create_closure_cable(
-            device_a=cls.x,
-            device_b=cls.y,
-            fiber_cable_type=fct,
-            cable_attrs={"type": "smf-os2", "label": "SPLT", "length": 800, "length_unit": "m"},
-        )
-        FiberCable.objects.filter(pk=cls.fc.pk).update(
-            serial_number="S1", start_mark=Decimal(100), end_mark=Decimal(900)
-        )
-        cls.fc.refresh_from_db()
         cls.jumper_port = make_front_port(cls.y, "SPLT-JUMP")
         cls.jumper = connect_front_ports(cls.fc.fiber_strands.get(position=1).front_port_b, cls.jumper_port)
         tray = make_tray_module(cls.y, make_tray_type(pair.mfr, "SPLT Tray"), "Bay 1")
@@ -180,3 +164,29 @@ class SplitCableTests(TestCase):
         messages = ctx.exception.messages
         assert any(message.startswith("Every A-side rear port") for message in messages)
         assert any(message.startswith("The B-side rear ports") for message in messages)
+
+
+class RepairPermissionTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        make_x_to_y_cable(cls, "RPRM")
+
+    def test_each_grant_is_required(self):
+        """Dropping any one grant, the splice plan approval included, denies the repair."""
+        for index, (model, _actions, _constraints) in enumerate(REPAIR_GRANTS[1:], start=1):
+            grants = [grant for i, grant in enumerate(REPAIR_GRANTS) if i != index]
+            with self.subTest(missing=model.__name__), self.assertRaises(PermissionDenied):
+                fiber_cable_to_repair(user_with(f"rprm-no-{index}", grants), self.fc.pk)
+
+    def test_requires_change_on_this_cable(self):
+        grants = [(FiberCable, ["view", "add"], None), (FiberCable, ["change"], {"pk": 0}), *REPAIR_GRANTS[1:]]
+        with self.assertRaises(PermissionDenied):
+            fiber_cable_to_repair(user_with("rprm-constrained", grants), self.fc.pk)
+
+    def test_hides_unviewable_cable(self):
+        grants = [(FiberCable, ["view", "change", "add"], {"pk": 0}), *REPAIR_GRANTS[1:]]
+        with self.assertRaises(Http404):
+            fiber_cable_to_repair(user_with("rprm-hidden", grants), self.fc.pk)
+
+    def test_allows_full_grant(self):
+        assert fiber_cable_to_repair(user_with("rprm-full", REPAIR_GRANTS), self.fc.pk) == self.fc

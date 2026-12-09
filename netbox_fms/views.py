@@ -150,7 +150,7 @@ from .models import (
     TrayProfile,
     TubeAssignment,
 )
-from .repair import insert_slack_loop_into_closure
+from .repair import fiber_cable_to_repair, insert_slack_loop_into_closure
 from .services import (
     ASSIGNMENT_REFERENCE_LOOKUPS,
     UNASSIGNED_TRAY_ID,
@@ -1683,16 +1683,25 @@ class FiberFaultBulkDeleteView(generic.BulkDeleteView):
 class SlackLoopInsertView(LoginRequiredMixin, View):
     """Insert a slack loop into a splice closure by splitting the cable."""
 
+    @staticmethod
+    def slack_loop_to_insert(user, pk):
+        """The slack loop, if the user may see it (404), repair its cable and delete it, as insertion does (403)."""
+        slack_loop = get_object_or_404(SlackLoop.objects.restrict(user, "view"), pk=pk)
+        fiber_cable_to_repair(user, slack_loop.fiber_cable_id)
+        if not user.has_perm("netbox_fms.delete_slackloop", slack_loop):
+            raise PermissionDenied("Inserting a slack loop deletes it, which requires delete_slackloop.")
+        return slack_loop
+
     def get(self, request, pk):
         """Render the slack loop insertion form."""
-        slack_loop = get_object_or_404(SlackLoop, pk=pk)
-        form = InsertSlackLoopForm()
+        slack_loop = self.slack_loop_to_insert(request.user, pk)
+        form = InsertSlackLoopForm(user=request.user)
         return render(request, "netbox_fms/slackloop_insert.html", {"object": slack_loop, "form": form})
 
     def post(self, request, pk):
         """Process the slack loop insertion, splitting the cable at the closure."""
-        slack_loop = get_object_or_404(SlackLoop, pk=pk)
-        form = InsertSlackLoopForm(request.POST)
+        slack_loop = self.slack_loop_to_insert(request.user, pk)
+        form = InsertSlackLoopForm(request.POST, user=request.user)
         if form.is_valid():
             try:
                 cable_a, cable_b, fc_a, fc_b, plan = insert_slack_loop_into_closure(

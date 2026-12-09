@@ -2,9 +2,10 @@
 
 from dcim.models import Cable, CableTermination, Device, FrontPort, RearPort
 from django.contrib.contenttypes.models import ContentType
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Q
+from django.shortcuts import get_object_or_404
 
 from .assignment import authorize_route_change
 from .bulk import BATCH_SIZE, SpliceSpec, announce, create_splices
@@ -16,6 +17,31 @@ from .signals import fms_portmapping_bypass
 COPIED_FIBER_CABLE_FIELDS = ("serial_number", "install_date", "installed_by", "notes")
 # Cable fields the new piece of a split cable inherits from the original.
 COPIED_CABLE_FIELDS = ("type", "status", "label", "color")
+
+# Permissions a cable repair needs besides change on the FiberCable. It creates cables, ports and a
+# FiberCable, and it makes splices live without a splice plan review, which is what approving a plan allows.
+REPAIR_PERMISSIONS = (
+    "dcim.add_cable",
+    "dcim.add_rearport",
+    "dcim.add_frontport",
+    "netbox_fms.add_fibercable",
+    "netbox_fms.approve_spliceplan",
+)
+
+
+def repair_closures(user):
+    """The devices the user may cut a cable in through: ports and cables are created on them, so they must be changeable."""
+    return Device.objects.restrict(user, "change")
+
+
+def fiber_cable_to_repair(user, pk):
+    """The FiberCable, if the user may see it (404) and repair it (403)."""
+    fiber_cable = get_object_or_404(FiberCable.objects.restrict(user, "view"), pk=pk)
+    if not user.has_perm("netbox_fms.change_fibercable", fiber_cable) or not user.has_perms(REPAIR_PERMISSIONS):
+        raise PermissionDenied(
+            "Repairing a cable requires change_fibercable and " + ", ".join(REPAIR_PERMISSIONS) + "."
+        )
+    return fiber_cable
 
 
 def cable_ends(fiber_cable):

@@ -17,7 +17,10 @@ from dcim.models import (
     RearPort,
     Site,
 )
+from django.test import TestCase
+from django.urls import reverse
 
+from netbox_fms.forms import InsertSlackLoopForm
 from netbox_fms.models import (
     ClosureCableEntry,
     FiberCable,
@@ -25,7 +28,7 @@ from netbox_fms.models import (
     SlackLoop,
     SplicePlanEntry,
 )
-from tests.conftest import land_strands
+from tests.conftest import REPAIR_GRANTS, land_strands, make_x_to_y_cable, ui_client_with
 
 
 @pytest.mark.django_db
@@ -225,3 +228,44 @@ class TestInsertSlackLoopIntoClosure:
         authorization = RouteChangeAuthorization.objects.get(circuit=circuit)
         assert authorization.source_type == ContentType.objects.get_for_model(SplicePlan)
         assert authorization.source_id == plan.pk
+
+
+class TestSlackLoopInsertPermissions(TestCase):
+    # Repair grants plus what the insertion form looks up (closure rear ports).
+    FULL_GRANTS = [*REPAIR_GRANTS, (RearPort, ["view"], None)]
+
+    @classmethod
+    def setUpTestData(cls):
+        make_x_to_y_cable(cls, "SLPM")
+        site = Site.objects.create(name="SLPM-Loop-Site", slug="slpm-loop-site")
+        cls.loop = SlackLoop.objects.create(fiber_cable=cls.fc, site=site, start_mark=300, end_mark=330)
+        cls.url = reverse("plugins:netbox_fms:slackloop_insert", kwargs={"pk": cls.loop.pk})
+
+    def test_slack_loop_insert_requires_repair_permissions(self):
+        client = ui_client_with(
+            "slpm-nocable", [(FiberCable, ["view", "change", "add"], None), (SlackLoop, ["view"], None)]
+        )
+        assert client.get(self.url).status_code == 403
+        assert client.post(self.url, {}).status_code == 403
+
+    def test_slack_loop_insert_requires_delete_on_the_slack_loop(self):
+        client = ui_client_with("slpm-nodelete", [*self.FULL_GRANTS, (SlackLoop, ["view"], None)])
+        assert client.get(self.url).status_code == 403
+        assert client.post(self.url, {}).status_code == 403
+        assert SlackLoop.objects.filter(pk=self.loop.pk).exists()
+
+    def grants(self):
+        return [*self.FULL_GRANTS, (SlackLoop, ["view", "delete"], None)]
+
+    def test_slack_loop_insert_page_names_the_cable(self):
+        response = ui_client_with("slpm-page", self.grants()).get(self.url)
+        assert isinstance(response.context["form"], InsertSlackLoopForm)
+        assert str(self.fc).encode() in response.content
+
+    def test_slack_loop_insert_rejects_a_closure_the_user_may_not_change(self):
+        cables = Cable.objects.count()
+        response = ui_client_with("slpm-closure", self.grants()).post(self.url, {"closure": self.x.pk})
+        assert response.status_code == 200
+        assert "closure" in response.context["form"].errors
+        assert SlackLoop.objects.filter(pk=self.loop.pk).exists()
+        assert Cable.objects.count() == cables

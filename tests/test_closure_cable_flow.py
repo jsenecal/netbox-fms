@@ -23,7 +23,7 @@ from netbox_fms.forms import (
 )
 from netbox_fms.models import BufferTubeTemplate, ClosureCableEntry, FiberCable, FiberCableType, RibbonTemplate
 from netbox_fms.services import create_closure_cable
-from tests.conftest import make_central_core_type, make_closure_pair, make_infra, make_ribbon_in_tube_type
+from tests.conftest import make_central_core_type, make_closure_pair, make_infra, make_ribbon_in_tube_type, user_with
 
 
 class TestCreateClosureCable(TestCase):
@@ -281,7 +281,7 @@ class TestClosureCableWizardForms(TestCase):
         object selector popup so duplicate device names across sites can be
         disambiguated by site/location/rack filters."""
         assert ClosureCableWizardStep1Form(near_device=self.device_a).fields["far_end_device"].selector
-        assert InsertSlackLoopForm().fields["closure"].selector
+        assert InsertSlackLoopForm(user=user_with("icf-user", [])).fields["closure"].selector
 
     def test_step2_type_choices_are_fiber_only(self):
         values = {value for value, _label in ClosureCableWizardStep2Form().fields["type"].choices if value}
