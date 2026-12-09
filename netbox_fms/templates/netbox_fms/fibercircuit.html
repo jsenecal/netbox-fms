@@ -87,6 +87,22 @@
         {% include 'inc/panels/comments.html' %}
     </div>
 </div>
+{% if broken_diffs %}
+<div class="row mb-3" id="route-changes">
+    <div class="col col-md-12">
+        <div class="card">
+            <h5 class="card-header">{% trans "Route changes" %}</h5>
+            <div class="card-body">
+                <p class="text-muted">{% trans "Each broken assignment, with the hops it was assigned on against the hops of its path now. Acknowledging the route accepts the current hops." %}</p>
+                {% for diff in broken_diffs %}
+                <h6>{% blocktrans with position=diff.assignment.position %}Position {{ position }}{% endblocktrans %}: {{ diff.assignment.strand_path|linkify }}</h6>
+                {% include "netbox_fms/inc/hop_diff.html" %}
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
 <div class="row mb-3">
     <div class="col col-md-12">
         <div class="card">

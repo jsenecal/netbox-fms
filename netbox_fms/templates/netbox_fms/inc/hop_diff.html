@@ -1,0 +1,35 @@
+{% load i18n %}
+<p class="mb-2">
+    {% trans "Reason" %}: <strong>{{ diff.assignment.get_broken_reason_display }}</strong>
+    {% if not diff.has_changes %}<span class="text-muted">&middot; {% trans "The current hops match the assigned hops." %}</span>{% endif %}
+</p>
+{% if diff.blocker == 'faulted' %}
+<p class="text-muted mb-2"><i class="mdi mdi-information-outline"></i> {% trans "Acknowledging the route will not clear this assignment: its path crosses a fault. It heals when the fault is resolved." %}</p>
+{% elif diff.blocker == 'path_lost' %}
+<p class="text-muted mb-2"><i class="mdi mdi-information-outline"></i> {% trans "Acknowledging the route will not clear this assignment: its path has no hops left to accept. Unassign it instead." %}</p>
+{% endif %}
+<table class="table table-hover">
+    <thead>
+        <tr>
+            <th>{% trans "Change" %}</th>
+            <th>{% trans "Assigned hop" %}</th>
+            <th>{% trans "Current hop" %}</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in diff.rows %}
+        <tr>
+            <td>
+                {% if row.status == 'added' %}<span class="fms-badge fms-badge--live">{% trans "Added" %}</span>
+                {% elif row.status == 'removed' %}<span class="fms-badge fms-badge--protected">{% trans "Removed" %}</span>
+                {% elif row.status == 'changed' %}<span class="fms-badge fms-badge--pending">{% trans "Changed" %}</span>
+                {% else %}<span class="text-muted">{% trans "Unchanged" %}</span>{% endif %}
+            </td>
+            <td>{% include "netbox_fms/inc/hop_diff_cell.html" with cell=row.assigned %}</td>
+            <td>{% include "netbox_fms/inc/hop_diff_cell.html" with cell=row.current %}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="3" class="text-muted">{% trans "No hops." %}</td></tr>
+        {% endfor %}
+    </tbody>
+</table>

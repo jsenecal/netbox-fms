@@ -125,6 +125,7 @@ from .forms import (
     TubeAssignmentImportForm,
     picker_kwargs,
 )
+from .hop_diff import broken_assignment_diffs, visible_by_pk
 from .models import (
     BufferTube,
     BufferTubeTemplate,
@@ -1837,7 +1838,7 @@ class FiberCircuitView(generic.ObjectView):
             .select_related("strand_path__end_a_port", "strand_path__end_b_port")
             .order_by("position")
         )
-        return {"paths": paths}
+        return {"paths": paths, "broken_diffs": broken_assignment_diffs(request.user, instance, paths)}
 
 
 @register_model_view(FiberCircuit, "add", detail=False)
@@ -1900,6 +1901,9 @@ class FiberCircuitPathView(generic.ObjectView):
 
     queryset = FiberCircuitPath.objects.select_related("circuit", "strand_path")
 
+    def get_extra_context(self, request, instance):
+        return {"broken_diffs": broken_assignment_diffs(request.user, instance.circuit, [instance])}
+
 
 @register_model_view(FiberCircuitPath, "edit")
 class FiberCircuitPathEditView(generic.ObjectEditView):
@@ -1941,11 +1945,6 @@ class FiberStrandPathListView(generic.ObjectListView):
         )
 
 
-def _visible(user, model, ids):
-    """The objects with these ids that the user may view, keyed by pk."""
-    return model.objects.restrict(user, "view").in_bulk({pk for pk in ids if pk is not None})
-
-
 def _cell(visible, ref_id):
     """(object, hidden) for a reference: hidden when it points at something the user may not view."""
     return visible.get(ref_id), ref_id is not None and ref_id not in visible
@@ -1957,9 +1956,9 @@ def _hop_rows(user, hops):
     def cable_id(hop):
         return hop.strand.fiber_cable.cable_id if hop.strand_id else hop.cable_id
 
-    strands = _visible(user, FiberStrand, (hop.strand_id for hop in hops))
-    cables = _visible(user, Cable, (cable_id(hop) for hop in hops))
-    circuits = _visible(user, Circuit, (hop.provider_circuit_id for hop in hops))
+    strands = visible_by_pk(user, FiberStrand.objects, (hop.strand_id for hop in hops))
+    cables = visible_by_pk(user, Cable.objects, (cable_id(hop) for hop in hops))
+    circuits = visible_by_pk(user, Circuit.objects, (hop.provider_circuit_id for hop in hops))
     rows = []
     for hop in hops:
         row = {"position": hop.position}
@@ -1975,8 +1974,8 @@ def _hop_rows(user, hops):
 
 def _end_cells(user, path):
     """The two end ports of a path and their devices, hidden where the user may not view them."""
-    ports = _visible(user, FrontPort, (path.end_a_port_id, path.end_b_port_id))
-    devices = _visible(user, Device, (port.device_id for port in ports.values()))
+    ports = visible_by_pk(user, FrontPort.objects, (path.end_a_port_id, path.end_b_port_id))
+    devices = visible_by_pk(user, Device.objects, (port.device_id for port in ports.values()))
     cells = {}
     for side in ("a", "b"):
         port, hidden = _cell(ports, getattr(path, f"end_{side}_port_id"))
@@ -2059,7 +2058,7 @@ def _group_rows(groups):
 
 def _rows_from_state(user, state_groups):
     """Rows for stored groups, re-fetching their paths through the user's view permission."""
-    by_pk = _visible(user, FiberStrandPath, (pk for group in state_groups for pk in group["path_ids"]))
+    by_pk = visible_by_pk(user, FiberStrandPath.objects, (pk for group in state_groups for pk in group["path_ids"]))
     return [_group_row(group, [by_pk[pk] for pk in group["path_ids"] if pk in by_pk]) for group in state_groups]
 
 

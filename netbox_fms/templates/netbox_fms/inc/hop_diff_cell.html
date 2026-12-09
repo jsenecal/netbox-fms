@@ -1,0 +1,1 @@
+{% if cell %}<span class="text-muted">{{ cell.label }}</span> {% if cell.deleted %}{% include "netbox_fms/inc/hop_ref.html" with deleted_id=cell.id %}{% else %}{% include "netbox_fms/inc/hop_ref.html" with ref=cell.object hidden=cell.hidden %}{% endif %}{% else %}&mdash;{% endif %}

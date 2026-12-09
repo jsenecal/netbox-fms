@@ -30,6 +30,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   so plant that dropped out of a changed or lost path keeps the banner
   (#223).
 
+- A broken fiber circuit shows what changed. The circuit page gets a **Route
+  changes** panel listing, for each broken assignment, the broken reason and
+  the hops it was assigned on against the hops of its path now, with added,
+  removed and changed hops marked; the assignment page shows the same for
+  its assignment, and the reason next to its status badge. Assigned hops
+  whose strand, cable or provider circuit was since removed read "(deleted)",
+  hops the user may not view read "Hidden", and the panel says when
+  **Acknowledge route** will not clear an assignment (faulted or lost path)
+  (#222).
+
 ### Changed
 
 - The fiber circuits guide documents how to be notified when a circuit breaks
