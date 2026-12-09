@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Circuit protection covers the whole route (#241). An active assignment now
+  refuses the deletion of the front-to-front cables its path runs through
+  (a patch cord between two panels, a splice jumper between two tray ports),
+  of the front ports on both ends of such a cable (the far panel port no
+  strand lands on) and of the rear ports behind them. The `protecting`
+  endpoint, the "Fiber circuits" tab on a cable and the splice editor answer
+  for these objects too. Path analysis records the cables in a new
+  via-cable index beside the hops; hops, assigned-hop snapshots and route
+  keys do not change, and no assignment is broken or rewritten by the
+  upgrade. The cord from a path end onto an equipment interface is not on
+  the route and stays unprotected. Protection is delete-only: moving a
+  protected cable to other ports is still allowed and shows up as a broken
+  assignment after the next analysis.
+
+### Changed
+
+- Applying a splice plan that would delete a splice jumper or patch cord of
+  an active assignment is refused (HTTP 409 from the `apply` action, an error
+  message on the closure Pending Work tab) and nothing is applied. This
+  includes a live splice the plan merely leaves out, which used to be removed
+  without a check.
+- The refusal to delete a port mapping of an assigned route names the port
+  being deleted and its device ("rear port RP1 on Panel B") instead of a
+  front port id.
+- **Upgrade note.** Migration 0043 only creates the empty via-cable table.
+  After `migrate`, the plugin enqueues one fiber path reconcile when
+  assignments exist and the index is empty. Patch cords, jumpers and the
+  ports behind them are protected once a worker has run that job; until then
+  they are as unprotected as before the upgrade, while the assignments look
+  healthy. To close the gap at once, or when no worker is running, run
+  `python manage.py reconcile_fiber_paths`.
+
 ## [0.8.0] - 2026-10-27
 
 ### Removed

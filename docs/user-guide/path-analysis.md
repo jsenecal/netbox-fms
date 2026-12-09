@@ -36,6 +36,22 @@ Splices are implied: two consecutive strand hops that meet at a closure are
 spliced there. The provider span contributes no loss; it documents that a
 fiber crosses a provider circuit, nothing more.
 
+### Via cables
+
+A cable between two front ports -- a splice jumper, or a patch cord between
+two panels -- is not a hop. The analysis records each one the path runs
+through in a separate via-cable index (`FiberStrandPathViaCable`: the cable
+and the front port on each of its ends). The index exists for
+[circuit protection](fiber-circuits.md#circuit-protection) only: hops, route
+keys and assigned-hop snapshots ignore it, so re-making a jumper between the
+same two ports updates the index without touching any assignment. The cord
+from a path end onto an equipment interface is not recorded.
+
+The index arrived after the paths themselves. On upgrade the plugin enqueues
+one reconcile after `migrate` when assignments exist and the index is empty;
+run `python manage.py reconcile_fiber_paths` to fill it without waiting for a
+worker.
+
 ---
 
 ## Ends and completeness
@@ -127,7 +143,8 @@ How a run behaves:
   is deleted; the next run retries everything.
 - The `Fiber path reconcile` system job rebuilds every path from the whole
   plant every `path_reconcile_interval_minutes` (default 1440, daily) and
-  repairs anything that bypassed the signals. It runs when the worker starts.
+  repairs anything that bypassed the signals. It first runs when a worker
+  starts after the plugin is installed, then on its schedule.
 - To reconcile immediately, run:
 
 ```bash
