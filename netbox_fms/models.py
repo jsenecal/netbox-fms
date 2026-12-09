@@ -1344,17 +1344,17 @@ class FiberFault(NetBoxModel):
         self.estimate_note = ""
 
     def _clean_location(self):
-        """Field errors for a closure or distance that does not fit the cable, keyed by field.
+        """Field errors for a closure, distance or mark that does not fit the cable, keyed by field.
 
-        A closure and a distance are checked against the cable only when they are new or changed: a cable
-        re-terminated or re-measured later must not block other edits, such as resolving the fault.
+        Each is checked against the cable only when it is new or changed: a cable re-terminated, re-measured
+        or cut shorter later must not block other edits, such as resolving the fault.
         """
         if self.located_at_id is not None and self.distance_from_a is not None:
             return {"distance_from_a": _("A fault sits at a closure or at a distance along the cable, not both.")}
         if not self.fiber_cable_id:
             return {}
         stored = FiberFault.objects.filter(pk=self.pk, fiber_cable_id=self.fiber_cable_id).values(
-            "located_at_id", "distance_from_a"
+            "located_at_id", "distance_from_a", "location_mark"
         )
         stored = stored.first() if self.pk else None
         if self.located_at_id is not None and (stored is None or stored["located_at_id"] != self.located_at_id):
@@ -1366,6 +1366,15 @@ class FiberFault(NetBoxModel):
             length = cable_length_m(self.fiber_cable)
             if length is not None and self.distance_from_a > length:
                 return {"distance_from_a": _("The distance runs past the end of the cable.")}
+        cable = self.fiber_cable
+        if (
+            self.location_mark is not None
+            and (stored is None or stored["location_mark"] != self.location_mark)
+            and cable.start_mark is not None
+            and cable.end_mark is not None
+            and not min(cable.start_mark, cable.end_mark) <= self.location_mark <= max(cable.start_mark, cable.end_mark)
+        ):
+            return {"location_mark": _("Location mark must lie between the cable's start and end marks.")}
         return {}
 
     def clean(self):
@@ -1377,13 +1386,6 @@ class FiberFault(NetBoxModel):
             errors[missing] = _("OTDR origin and distance go together.")
         if errors:
             raise ValidationError(errors)
-        cable = self.fiber_cable if self.fiber_cable_id else None
-        if self.location_mark is not None and cable and cable.start_mark is not None and cable.end_mark is not None:
-            low, high = sorted((cable.start_mark, cable.end_mark))
-            if not low <= self.location_mark <= high:
-                raise ValidationError(
-                    {"location_mark": _("Location mark must lie between the cable's start and end marks.")}
-                )
         if self.resolved_at and self.reported_at and self.resolved_at < self.reported_at:
             raise ValidationError({"resolved_at": _("Resolved time cannot precede the reported time.")})
 

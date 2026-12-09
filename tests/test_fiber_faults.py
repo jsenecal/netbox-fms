@@ -65,6 +65,18 @@ class TestFiberFault(TestCase):
     def test_location_mark_equal_to_a_sheath_mark_is_accepted(self):
         self._fault(location_mark=Decimal("100")).full_clean()
 
+    def test_stored_mark_outside_shrunken_marks_does_not_block_other_edits(self):
+        """#221: a cut shortens the kept record's marks; a fault marked in the removed stretch stays editable."""
+        fault = FiberFault.objects.create(fiber_cable=self.fc, location_mark=Decimal("80"))
+        FiberCable.objects.filter(pk=self.fc.pk).update(start_mark=Decimal("0"), end_mark=Decimal("50"))
+        fault = FiberFault.objects.get(pk=fault.pk)
+        fault.status, fault.comments = "resolved", "spliced"
+        fault.full_clean()
+        fault.location_mark = Decimal("90")
+        with self.assertRaises(ValidationError) as ctx:
+            fault.full_clean()
+        self.assertIn("location_mark", ctx.exception.message_dict)
+
     def test_unset_cable_and_date_give_field_errors_not_a_crash(self):
         """#198: clean() runs even when the required fields failed validation."""
         fault = FiberFault(location_mark=Decimal("5"), resolved_at=timezone.now(), reported_at=None)
