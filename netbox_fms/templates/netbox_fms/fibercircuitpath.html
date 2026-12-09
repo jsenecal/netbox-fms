@@ -53,7 +53,10 @@
                         </tr>
                         <tr>
                             <th scope="row">{% trans "Status" %}</th>
-                            <td>{% include "netbox_fms/inc/assignment_status_badge.html" with assignment=object %}</td>
+                            <td>
+                                {% include "netbox_fms/inc/assignment_status_badge.html" with assignment=object %}
+                                {% if object.active and object.is_broken %}{{ object.get_broken_reason_display }}{% endif %}
+                            </td>
                         </tr>
                         <tr>
                             <th scope="row">{% trans "Delivered incomplete" %}</th>
@@ -96,6 +99,19 @@
                 </div>
             </div>
         </div>
+        {% for diff in broken_diffs %}
+        <div class="row mb-3">
+            <div class="col col-md-12">
+                <div class="card">
+                    <h5 class="card-header">{% trans "Route changes" %}</h5>
+                    <div class="card-body">
+                        <p class="text-muted">{% trans "The hops this assignment was made on against the hops of its path now. Acknowledging the route on the circuit accepts the current hops." %}</p>
+                        {% include "netbox_fms/inc/hop_diff.html" %}
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
     </div>
 
     <div class="tab-pane fade" id="tab-trace" role="tabpanel">
@@ -109,6 +125,6 @@
 
 {% block javascript %}
 {{ block.super }}
-<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="{% static 'netbox_fms/vendor/d3/d3.min.js' %}"></script>
 <script src="{% static 'netbox_fms/dist/trace-view.min.js' %}"></script>
 {% endblock %}

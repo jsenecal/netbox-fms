@@ -37,8 +37,10 @@ from .models import (
     FiberCircuit,
     FiberCircuitPath,
     FiberStrand,
+    FiberStrandPathHop,
     SplicePlanEntry,
     TubeAssignment,
+    refs_from_json,
 )
 from .path_queue import enqueue_devices
 from .signals import _cable_strand_ports, _rear_port_strand_groups, fms_portmapping_bypass
@@ -1275,6 +1277,76 @@ def active_assignments(user=None):
     return queryset
 
 
+def _broken_routes(user):
+    """The plant under the broken assignments the user may view: ``{object id: circuit ids}`` per kind.
+
+    Keyed by ``strand``, ``cable`` and ``end_device``. A route is the hops
+    the assignment was made on together with the path's current hops: a
+    broken path has usually dropped the very plant that was cut away, and a
+    lost path has no hops left at all.
+    """
+    routes = {kind: defaultdict(set) for kind in ("strand", "cable", "end_device")}
+    circuit_of_path = {}
+    rows = (
+        active_assignments(user)
+        .filter(is_broken=True)
+        .values_list(
+            "circuit_id",
+            "strand_path_id",
+            "assigned_hops",
+            "strand_path__end_a_port__device_id",
+            "strand_path__end_b_port__device_id",
+        )
+    )
+    for circuit_id, path_id, assigned_hops, *end_devices in rows:
+        circuit_of_path[path_id] = circuit_id
+        refs = refs_from_json(assigned_hops) + [("end_device", device_id) for device_id in end_devices]
+        for kind, ref_id in refs:
+            if kind in routes and ref_id is not None:
+                routes[kind][ref_id].add(circuit_id)
+    if circuit_of_path:
+        hops = FiberStrandPathHop.objects.filter(path_id__in=circuit_of_path)
+        for path_id, *refs in hops.values_list("path_id", "strand_id", "cable_id"):
+            for kind, ref_id in zip(("strand", "cable"), refs, strict=True):
+                if ref_id is not None:
+                    routes[kind][ref_id].add(circuit_of_path[path_id])
+    return routes
+
+
+def broken_circuits_on(obj, user):
+    """The broken circuits the user may view whose route crosses ``obj``, by name.
+
+    ``obj`` is a FiberStrand, a FiberCable, a dcim.Cable or a Device. A
+    cable is crossed as a plain-cable hop or through a strand of its
+    FiberCable; a device through a strand landing, a plain-cable termination
+    or an end port of the path. Costs one query while nothing is broken.
+    """
+    routes = _broken_routes(user)
+    strands = FiberStrand.objects.filter(pk__in=routes["strand"])
+    if isinstance(obj, FiberStrand):
+        crossed = {"strand": [obj.pk]}
+    elif isinstance(obj, Device):
+        on_device = Q(front_port_a__device=obj) | Q(front_port_b__device=obj)
+        crossed = {
+            "strand": strands.filter(on_device).values_list("pk", flat=True),
+            "cable": CableTermination.objects.filter(cable_id__in=routes["cable"], _device=obj).values_list(
+                "cable_id", flat=True
+            ),
+            "end_device": [obj.pk],
+        }
+    else:
+        cable_id = obj.cable_id if isinstance(obj, FiberCable) else obj.pk
+        crossed = {
+            "strand": strands.filter(fiber_cable__cable_id=cable_id).values_list("pk", flat=True),
+            "cable": [cable_id],
+        }
+    circuit_ids = set()
+    for kind, ids in crossed.items():
+        for ref_id in ids:
+            circuit_ids |= routes[kind].get(ref_id, set())
+    return list(FiberCircuit.objects.filter(pk__in=circuit_ids)) if circuit_ids else []
+
+
 def protecting_assignments(reference, ids, user=None):
     """Active assignments whose path touches any of the referenced objects, in one indexed query.
 
@@ -1409,8 +1481,12 @@ def create_splice_closure(
     basket_module_type=None,
     basket_count=0,
     location=None,
+    tenant=None,
 ):
     """Create a splice closure Device with tray (and optional basket) modules.
+
+    The tenant is set on the Device before validation so that custom
+    validators which make tenancy mandatory see it.
 
     All objects are full_clean()ed; any failure rolls back the entire closure.
     Returns the created Device.
@@ -1422,6 +1498,7 @@ def create_splice_closure(
         device_type=device_type,
         role=role,
         status=status,
+        tenant=tenant,
     )
     device.full_clean()
     device.save()

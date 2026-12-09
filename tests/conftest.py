@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from dcim.models import Device, DeviceRole, DeviceType, FrontPort, Manufacturer, Module, ModuleBay, ModuleType, Site
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
 from django.test import RequestFactory
 from rest_framework.test import APIClient
@@ -52,11 +53,16 @@ def call_command_capture(name, *args):
 _fp_counter = 0
 
 
-def render_left_page(extension_cls, obj, path="/"):
-    """Render a PluginTemplateExtension's left_page() for obj outside a full view."""
+def render_extension(extension_cls, obj, hook="left_page", user=None, path="/"):
+    """Render one hook of a PluginTemplateExtension for obj outside a full view.
+
+    Without a user the request is anonymous, so an extension that restricts
+    what it shows by permission shows nothing rather than everything.
+    """
     request = RequestFactory().get(path)
+    request.user = user or AnonymousUser()
     extension = extension_cls(context={"object": obj, "request": request, "config": {}})
-    return extension.left_page()
+    return getattr(extension, hook)()
 
 
 def make_infra(prefix):

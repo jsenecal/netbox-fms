@@ -24,19 +24,100 @@ after restarting the services, unless you know the worker was stopped during
 python manage.py reconcile_fiber_paths
 ```
 
+### Added
+
+- France Telecom fiber color scheme -- `FiberCableType.color_scheme` now
+  offers the French operator fiber sequence (Red, Blue, Green, Yellow,
+  Violet, White, Orange, Grey, Brown, Black, Turquoise, Pink) alongside
+  EIA/TIA-598, ABNT NBR 14771 and DIN IEC 60304. The default is unchanged.
+  French micromodules use pale green instead of black at position 10; pick
+  that tube color by hand from the "Other" group of the color picker.
+  Fixes #245.
+
+- The **Add Splice Closure** wizard has an optional **Tenant** field. The
+  tenant is assigned to the created device before it is validated, so
+  installations that make tenancy mandatory through NetBox custom validators
+  can create closures from the wizard (#248).
+
+- A broken fiber circuit raises a banner on the plant along its route: the
+  fiber strands, their fiber cables and NetBox cables, and every device a
+  strand lands on, a plain cable terminates on or the path ends on. The
+  banner names and links each broken circuit the user may view. The route
+  covers the path's current hops and the hops the circuit was assigned on,
+  so plant that dropped out of a changed or lost path keeps the banner
+  (#223).
+
+- A broken fiber circuit shows what changed. The circuit page gets a **Route
+  changes** panel listing, for each broken assignment, the broken reason and
+  the hops it was assigned on against the hops of its path now, with added,
+  removed and changed hops marked; the assignment page shows the same for
+  its assignment, and the reason next to its status badge. Assigned hops
+  whose strand, cable or provider circuit was since removed read "(deleted)",
+  hops the user may not view read "Hidden", and the panel says when
+  **Acknowledge route** will not clear an assignment (faulted or lost path)
+  (#222).
+
 ### Changed
+
+- The fiber circuits guide documents how to be notified when a circuit breaks
+  or clears: subscribing to the circuit, and example event rules that fire
+  once per `is_broken` flip (#224). The plugin relies on NetBox's
+  notifications rather than sending its own.
+
+- D3 7.9.0 now ships with the plugin and is served from its static files
+  instead of being loaded from the jsDelivr CDN with a floating `d3@7` tag. The
+  fiber circuit path diagram and both splice editors work on a NetBox without
+  internet access and under a `script-src 'self'` Content-Security-Policy. Run
+  `manage.py collectstatic` after upgrading (#238).
+
+- The `fms_splice_closures`, `fms_slack_loops` and `fms_fault_closures`
+  netbox-pathways map layers now pin each object on the pathways `Structure`
+  linked to its `dcim.Location`, and fall back to the site geometry when the
+  object has no location or the location has no structure. Previously every
+  closure and slack loop at a site stacked on the site centroid. Popups and
+  the detail sidebar now show the location. Requires netbox-pathways 0.3.0 or
+  later (#100).
+
+- Assignment tables (the **Fiber Circuits** tab of a cable and the
+  assignment list) show a **Healthy** / **Broken** / **Inactive** status
+  badge, with the broken reason as tooltip, in place of the plain "Broken"
+  tick. The column header changes from "Broken" to "Status" (the column key
+  stays `is_broken`), and table exports carry the text Healthy / Broken /
+  Inactive in place of a boolean (#223).
 
 - Applying a splice plan that would delete a splice jumper or patch cord of
   an active assignment is refused (HTTP 409 from the `apply` action, an error
   message on the closure Pending Work tab) and nothing is applied. This
   includes a live splice the plan merely leaves out, which used to be removed
   without a check.
+
 - The refusal to delete a port mapping of an assigned route names the port
   being deleted and its device ("rear port RP1 on Panel B") instead of a
   front port id. Deleting the mapping itself is refused as "the port mapping
   of front port ...".
 
 ### Fixed
+
+- A broken fiber circuit now clears when its last broken assignment is
+  unassigned and when it is decommissioned. `is_broken` used to stay true
+  until an analysis rewrote one of the circuit's remaining paths, so the
+  recovery the guide prescribes for a lost path never produced a "cleared"
+  event (#224).
+
+- Slack-loop popups and sidebar titles on the netbox-pathways map were blank:
+  the layer labelled features by a `name` that `SlackLoop` did not have. Loops
+  now expose a read-only `name` matching their display string (#100).
+
+- The `fms_splice_closures` map layer hid closures that had cable entries but
+  no splice plan yet. A device now appears once it has a splice plan or a
+  closure cable entry (#100).
+
+- The installation instructions (README, docs home page and the Installation
+  guide) now include the `python manage.py collectstatic --no-input` step.
+  Without it the splice editor and trace view load without their scripts and
+  stylesheets on a production install. The Installation guide also gains an
+  "Upgrading" section, since the step should be repeated after each plugin
+  upgrade: a release may ship new builds of those assets (#246).
 
 - Circuit protection covers the whole route (#241). An active assignment now
   refuses the deletion of the front-to-front cables its path runs through
@@ -51,13 +132,6 @@ python manage.py reconcile_fiber_paths
   the route and stays unprotected. Protection is delete-only: moving a
   protected cable to other ports is still allowed and shows up as a broken
   assignment after the next analysis.
-
-- The installation instructions (README, docs home page and the Installation
-  guide) now include the `python manage.py collectstatic --no-input` step.
-  Without it the splice editor and trace view load without their scripts and
-  stylesheets on a production install. The Installation guide also gains an
-  "Upgrading" section, since the step should be repeated after each plugin
-  upgrade: a release may ship new builds of those assets (#246).
 
 ## [0.8.0] - 2026-10-27
 

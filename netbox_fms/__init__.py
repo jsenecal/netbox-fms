@@ -91,47 +91,63 @@ class NetBoxFMSConfig(PluginConfig):
             return
 
         from dcim.models import Device
+        from django.db.models import Exists, OuterRef
 
-        from .models import FiberFault, SlackLoop
+        from .models import ClosureCableEntry, FiberFault, SlackLoop, SplicePlan
+
+        # Ordered fallback: an object pins on the Structure that is its Location,
+        # and degrades to the site centroid when it has no location (or the
+        # location has no structure) instead of dropping off the map.
+        point_geometry = ("location", "site")
+        closure_fields = ["name", "site", "location", "role", "status"]
+        closure_layer = {
+            "geometry_type": "Point",
+            "source": "reference",
+            "geometry_field": point_geometry,
+            "feature_fields": closure_fields,
+            "popover_fields": ["name", "role", "location"],
+            "detail": LayerDetail(url_template="/dcim/devices/{id}/", fields=closure_fields, label_field="name"),
+        }
+        closure_related = ("site", "location", "role")
+
+        def closures(request):
+            """Devices acting as a closure: they hold a splice plan or a cable entry."""
+            on_closure = {"closure": OuterRef("pk")}
+            return (
+                Device.objects.filter(
+                    Exists(SplicePlan.objects.filter(**on_closure))
+                    | Exists(ClosureCableEntry.objects.filter(**on_closure))
+                )
+                .select_related(*closure_related)
+                .restrict(request.user, "view")
+            )
 
         register_map_layer(
             name="fms_splice_closures",
             label="Splice Closures",
-            geometry_type="Point",
-            source="reference",
-            queryset=lambda r: (
-                Device.objects.filter(
-                    splice_plans__isnull=False,
-                )
-                .distinct()
-                .restrict(r.user, "view")
-            ),
-            geometry_field="site",
-            feature_fields=["name", "site", "role", "status"],
-            popover_fields=["name", "role"],
+            queryset=closures,
             style=LayerStyle(color="#4caf50", icon="mdi-lan-connect"),
-            detail=LayerDetail(
-                url_template="/dcim/devices/{id}/",
-                fields=["name", "site", "role", "status"],
-                label_field="name",
-            ),
             group="Fiber Management",
             sort_order=10,
+            **closure_layer,
         )
 
+        slack_loop_fields = ["name", "site", "location", "fiber_cable", "loop_length", "storage_method"]
         register_map_layer(
             name="fms_slack_loops",
             label="Slack Loops",
             geometry_type="Point",
             source="reference",
-            queryset=lambda r: SlackLoop.objects.restrict(r.user, "view"),
-            geometry_field="site",
-            feature_fields=["name", "site", "fiber_cable", "loop_length"],
-            popover_fields=["name", "fiber_cable"],
+            queryset=lambda r: SlackLoop.objects.select_related(
+                "site", "location", "fiber_cable__cable", "fiber_cable__fiber_cable_type__manufacturer"
+            ).restrict(r.user, "view"),
+            geometry_field=point_geometry,
+            feature_fields=slack_loop_fields,
+            popover_fields=["name", "location"],
             style=LayerStyle(color="#ff9800", icon="mdi-rotate-right"),
             detail=LayerDetail(
                 url_template="/plugins/fms/slack-loops/{id}/",
-                fields=["name", "site", "fiber_cable", "loop_length", "storage_method"],
+                fields=slack_loop_fields,
                 label_field="name",
             ),
             group="Fiber Management",
@@ -160,22 +176,15 @@ class NetBoxFMSConfig(PluginConfig):
         register_map_layer(
             name="fms_fault_closures",
             label="Faulted Closures",
-            geometry_type="Point",
-            source="reference",
-            queryset=lambda r: Device.objects.filter(
-                pk__in=FiberFault.objects.open().restrict(r.user, "view").values("located_at")
-            ).restrict(r.user, "view"),
-            geometry_field="site",
-            feature_fields=["name", "site", "role", "status"],
-            popover_fields=["name", "role"],
-            style=LayerStyle(color="#f44336", icon="mdi-alert-octagon"),
-            detail=LayerDetail(
-                url_template="/dcim/devices/{id}/",
-                fields=["name", "site", "role", "status"],
-                label_field="name",
+            queryset=lambda r: (
+                Device.objects.filter(pk__in=FiberFault.objects.open().restrict(r.user, "view").values("located_at"))
+                .select_related(*closure_related)
+                .restrict(r.user, "view")
             ),
+            style=LayerStyle(color="#f44336", icon="mdi-alert-octagon"),
             group="Fiber Faults",
             sort_order=20,
+            **closure_layer,
         )
 
 

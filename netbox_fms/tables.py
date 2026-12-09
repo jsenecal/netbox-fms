@@ -667,7 +667,10 @@ class FiberCircuitPathTable(NetBoxTable):
     strand_path = tables.Column(linkify=True, verbose_name=_("Fiber path"))
     completeness = tables.Column(accessor="strand_path.completeness", verbose_name=_("Completeness"))
     active = columns.BooleanColumn()
-    is_broken = columns.BooleanColumn(verbose_name=_("Broken"))
+    is_broken = columns.TemplateColumn(
+        template_code='{% include "netbox_fms/inc/assignment_status_badge.html" with assignment=record %}',
+        verbose_name=_("Status"),
+    )
     delivered_incomplete = columns.BooleanColumn(verbose_name=_("Incomplete allowed"))
     actions = columns.ActionsColumn(
         extra_buttons='<a href="{{ record.get_absolute_url }}#trace" class="btn btn-sm btn-outline-primary" '

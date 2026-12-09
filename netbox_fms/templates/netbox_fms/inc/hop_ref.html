@@ -1,1 +1,1 @@
-{% load helpers %}{% load i18n %}{% if ref %}{{ ref|linkify }}{% elif hidden %}<span class="text-muted">{% trans "Hidden" %}</span>{% else %}&mdash;{% endif %}
+{% load helpers %}{% load i18n %}{% if ref %}{{ ref|linkify }}{% elif hidden %}<span class="text-muted">{% trans "Hidden" %}</span>{% elif deleted_id %}<span class="text-muted">#{{ deleted_id }} ({% trans "deleted" %})</span>{% else %}&mdash;{% endif %}

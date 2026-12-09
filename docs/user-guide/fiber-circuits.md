@@ -44,7 +44,7 @@ The top-level service object.
 | `description`   | text                   | Free-form description                                              |
 | `strand_count`  | positive int           | Number of paths the circuit may assign                             |
 | `tenant`        | FK -> `tenancy.Tenant` | Optional tenant attribution                                        |
-| `is_broken`     | bool (read-only)       | True while any active assignment is broken; maintained by the analysis |
+| `is_broken`     | bool (read-only)       | True while any active assignment is broken                         |
 | `comments`      | text                   | Long-form notes                                                    |
 
 ### FiberCircuitPath (an assignment)
@@ -155,12 +155,106 @@ or replaced, complete path or not -- marks the assignment broken:
 
 `FiberCircuit.is_broken` is true while any active assignment is broken. It is
 a real field on the circuit, saved with a change-log entry only when it
-flips, so NetBox event rules and webhooks can notify on the transition.
-(Banners and notification screens beyond the field and the change log are
-separate work.)
+flips, so NetBox event rules, webhooks and notifications can react to the
+transition (see [Notifications](#notifications) below).
 
 A `faulted` assignment is not cleared by acknowledging the route. Resolving
 the fault heals it automatically on the next analysis.
+
+### What changed
+
+While a circuit has a broken assignment, its page shows a **Route changes**
+panel: for each broken assignment the reason, and the hops it was assigned
+on lined up against the hops of its path now. The assignment's own page
+shows the same panel for that assignment.
+
+| Mark      | Meaning                                                      |
+| --------- | ------------------------------------------------------------ |
+| Unchanged | The hop is on both sides                                     |
+| Changed   | A different strand, cable or provider circuit took its place |
+| Added     | The path crosses a hop it did not cross when assigned        |
+| Removed   | The assigned hop is no longer on the path                    |
+
+A lost path shows every assigned hop as removed. A faulted path usually
+shows no hop change: the fault is the reason. Where acknowledging will not
+clear the assignment (a faulted or lost path), the panel says so.
+
+The assigned side is a snapshot, so it can name plant that has since been
+removed; such a hop reads as its type and id followed by "(deleted)". A hop
+you may not view reads "Hidden".
+
+### Banner on the plant
+
+A broken circuit is announced where the plant is looked at, not only on the
+circuit page. A red banner at the top of the page names each broken circuit
+and links to it on:
+
+- the fiber strands on its route,
+- their fiber cables and the NetBox cables behind them, and plain cables
+  crossed as hops,
+- every device on the route: where a strand lands, where a plain cable
+  terminates and where the path ends. On a device the banner shows on every
+  tab.
+
+The route is the path's current hops together with the hops the circuit was
+assigned on. Plant that dropped out of a changed path, and all the plant of
+a lost path, keep the banner until the route is acknowledged or the path is
+unassigned: that plant is usually where the cut is.
+
+Only circuits you may view are named. Decommissioned circuits and inactive
+assignments raise no banner.
+
+Lists of assignments -- the **Fiber Circuits** tab of a cable, the
+assignment list, the assignments of a fiber path -- show each assignment's
+state as a **Healthy**, **Broken** or **Inactive** badge. Hover a **Broken**
+badge for the reason.
+
+### Notifications
+
+The plugin does not send notifications of its own. Whatever changes a
+circuit's assignments -- the analysis, acknowledging a route, unassigning a
+path, decommissioning -- saves the circuit for `is_broken` only when the flag
+flips: not once per broken assignment and not on every analysis run. NetBox's
+own notification features therefore see one event when the circuit breaks and
+one when it clears. A flip found by the analysis job is
+logged as the user who ran the job, or as the `analysis_username` service
+user (see [Configuration](../getting-started/configuration.md)).
+
+**Subscribing.** A user who clicks **Subscribe** on a circuit's page gets a
+NetBox notification when it breaks and when it clears. The notification is
+NetBox's generic "updated" one: it does not say which way the circuit
+flipped, and any other edit of the circuit sends the same notification.
+NetBox keeps one notification per user and object, so a newer one replaces
+an older one.
+
+**Event rules.** To notify a team about the transition only, create an event
+rule under **Operations > Integrations > Event Rules**:
+
+| Field        | Value                                                    |
+| ------------ | -------------------------------------------------------- |
+| Object types | Fiber circuit                                            |
+| Event types  | Object updated                                           |
+| Conditions   | See below                                                |
+| Action type  | Notification, with the notification group to tell        |
+
+Conditions for "the circuit broke":
+
+```json
+{
+  "and": [
+    {"attr": "is_broken", "op": "changed"},
+    {"attr": "is_broken", "value": true}
+  ]
+}
+```
+
+For "the circuit cleared", create a second rule with the same settings and
+`"value": false`. Each rule fires once per flip and stays silent for every
+other edit of the circuit. Use the **Webhook** or **Script** action type
+instead to page someone or open a ticket; the payload's `data` is the circuit
+as the REST API returns it. See NetBox's documentation on
+[event rules](https://netboxlabs.com/docs/netbox/features/event-rules/) and
+[conditions](https://netboxlabs.com/docs/netbox/reference/conditions/).
 
 ### Authorized changes
 
@@ -180,8 +274,10 @@ the cut cable. Splice plan authorization is future work.
 
 ### Acknowledging
 
-Anything not authorized stays broken until a user accepts the new route:
-**Acknowledge route** on the circuit's page, or
+Anything not authorized stays broken until a user accepts the new route.
+The [Route changes](#what-changed) panel on the circuit's page shows what
+accepting means: the current hops of each broken assignment replace its
+assigned hops. Then **Acknowledge route** on the circuit's page, or
 
 ```
 POST /api/plugins/fms/fiber-circuits/{id}/acknowledge-route/
@@ -193,6 +289,8 @@ hops and clears the flags. It does not recover a `path_lost` assignment
 whose path has no hops: that assignment is skipped and stays broken (and so
 does the circuit), and `acknowledged` counts only the assignments accepted.
 Unassign it (delete the assignment) and assign a current path instead.
+Unassigning the last broken assignment clears the circuit right away, without
+waiting for the next analysis.
 
 ---
 
@@ -200,7 +298,8 @@ Unassign it (delete the assignment) and assign a current path instead.
 
 Setting a circuit to `decommissioned` deactivates its assignments (`active`
 becomes false), so nothing they cover is protected any more and the paths can
-be assigned to other circuits. Moving the circuit back out of
+be assigned to other circuits. A broken circuit is cleared, since no active
+assignment is left to hold it broken. Moving the circuit back out of
 `decommissioned` reactivates its assignments and re-evaluates them against
 the current plant (the circuit may come back broken). Reactivation is refused
 while another circuit has since assigned one of the paths.
@@ -367,11 +466,15 @@ API action.
 
 ### Recover from a broken circuit
 
-1. Find broken circuits (the `is_broken` field on the API, or an event rule on
-   the circuit update).
-2. Open the circuit; each broken assignment shows its `broken_reason`.
+1. Find broken circuits (the `is_broken` field on the API, a
+   [notification](#notifications) from a subscription or an event rule, or
+   the [banner](#banner-on-the-plant) on a cable, strand or device of the
+   route).
+2. Open the circuit; the [Route changes](#what-changed) panel shows each
+   broken assignment's reason and which hops were added, removed or changed.
 3. If the change is expected, **Acknowledge route**. If a path was lost,
-   unassign it and assign a current path.
+   unassign it and assign a current path. The circuit clears as soon as its
+   last broken assignment is acknowledged or unassigned.
 
 ### Inventory all circuits affected by a planned outage
 
