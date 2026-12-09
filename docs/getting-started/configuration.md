@@ -45,9 +45,9 @@ When NetBox loads the plugin, `NetBoxFMSConfig.ready()` performs four actions:
    [signals](../developer/architecture.md#signal-handlers).
 3. **Connects the counter cache** for `FiberCableType` so list views can
    display the instance count without an extra query.
-4. **Registers map layers** with `netbox-pathways`, if it is installed:
-   `fms_splice_closures` and `fms_slack_loops`. The integration is best-effort
-   and silently skipped when `netbox-pathways` is not present.
+4. **Registers map layers** with `netbox-pathways`, if it is installed: see
+   [netbox-pathways (map layers)](#netbox-pathways-map-layers). The integration
+   is best-effort and silently skipped when `netbox-pathways` is not present.
 
 None of these are configurable, but they are useful to know if you are
 debugging plugin startup.
@@ -141,17 +141,40 @@ constrains the action.
 
 ### netbox-pathways (map layers)
 
-If `netbox-pathways` is installed, FMS automatically registers two map layers
-during startup:
+If `netbox-pathways` 0.3.0 or later is installed (`pip install
+netbox-fms[pathways]`), FMS automatically registers these map layers during
+startup:
 
-| Layer name              | Geometry | Source data                                              |
-| ----------------------- | -------- | -------------------------------------------------------- |
-| `fms_splice_closures`   | Point    | `dcim.Device` instances that have at least one `SplicePlan` |
-| `fms_slack_loops`       | Point    | `SlackLoop` instances                                    |
+| Layer name                     | Group            | Geometry   | Source data                                                                 |
+| ------------------------------ | ---------------- | ---------- | --------------------------------------------------------------------------- |
+| `fms_splice_closures`          | Fiber Management | Point      | `dcim.Device` instances that have a `SplicePlan` or a `ClosureCableEntry`   |
+| `fms_slack_loops`              | Fiber Management | Point      | `SlackLoop` instances                                                       |
+| `fms_fault_segments_confirmed` | Fiber Faults     | LineString | Route segments holding an open fault with a confirmed location              |
+| `fms_fault_segments_estimated` | Fiber Faults     | LineString | Route segments holding an open fault with an estimated location             |
+| `fms_fault_closures`           | Fiber Faults     | Point      | `dcim.Device` instances that hold an open fault                             |
 
-Both layers are placed in the `Fiber Management` group on the layer toolbar.
 No configuration is needed; the registration is silently skipped if the
 import of `netbox_pathways.registry` fails.
+
+#### Where closures and slack loops are pinned
+
+FMS has no geometry of its own and no foreign key to a pathways `Structure`.
+The three point layers resolve their position through NetBox core objects, in
+this order:
+
+1. **Location.** If the closure (`Device.location`) or slack loop
+   (`SlackLoop.location`) sits in a `dcim.Location`, and a pathways `Structure`
+   is linked to that same Location, the object is pinned on the structure.
+2. **Site.** Otherwise it falls back to the geometry netbox-pathways holds for
+   its site, so every object at the site stacks on one point.
+
+An object whose location and site both lack geometry is not drawn.
+
+To pin a closure or a slack loop on the handhole, pole or cabinet that holds
+it, model that structure as a `dcim.Location` under the site, set the
+Location on the pathways `Structure`, and assign the same Location to the
+closure device or the slack loop. Popups and the detail sidebar show the
+location name.
 
 ### Cable profiles (NetBox core)
 

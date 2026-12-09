@@ -29,6 +29,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   recovery the guide prescribes for a lost path never produced a "cleared"
   event (#224).
 
+- D3 7.9.0 now ships with the plugin and is served from its static files
+  instead of being loaded from the jsDelivr CDN with a floating `d3@7` tag. The
+  fiber circuit path diagram and both splice editors work on a NetBox without
+  internet access and under a `script-src 'self'` Content-Security-Policy. Run
+  `manage.py collectstatic` after upgrading (#238).
+
+- The `fms_splice_closures`, `fms_slack_loops` and `fms_fault_closures`
+  netbox-pathways map layers now pin each object on the pathways `Structure`
+  linked to its `dcim.Location`, and fall back to the site geometry when the
+  object has no location or the location has no structure. Previously every
+  closure and slack loop at a site stacked on the site centroid. Popups and
+  the detail sidebar now show the location. Requires netbox-pathways 0.3.0 or
+  later (#100).
+
+- Slack-loop popups and sidebar titles on the netbox-pathways map were blank:
+  the layer labelled features by a `name` that `SlackLoop` did not have. Loops
+  now expose a read-only `name` matching their display string (#100).
+- The `fms_splice_closures` map layer hid closures that had cable entries but
+  no splice plan yet. A device now appears once it has a splice plan or a
+  closure cable entry (#100).
+
+- The installation instructions (README, docs home page and the Installation
+  guide) now include the `python manage.py collectstatic --no-input` step.
+  Without it the splice editor and trace view load without their scripts and
+  stylesheets on a production install. The Installation guide also gains an
+  "Upgrading" section, since the step should be repeated after each plugin
+  upgrade: a release may ship new builds of those assets (#246).
+
 ## [0.8.0] - 2026-10-27
 
 ### Removed

@@ -2073,6 +2073,15 @@ class SlackLoop(NetBoxModel):
         """Return cable, start/end marks, and mark unit."""
         return f"{self.fiber_cable} @ {self.start_mark}\u2013{self.end_mark} {self.mark_unit}"
 
+    @property
+    def name(self):
+        """Return the loop's display string, for consumers that label objects by ``name``.
+
+        A slack loop has no name of its own; the netbox-pathways map reads
+        ``name`` for popup and sidebar titles.
+        """
+        return str(self)
+
     def get_absolute_url(self):
         """Return the detail URL for this slack loop."""
         return reverse("plugins:netbox_fms:slackloop", args=[self.pk])
