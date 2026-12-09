@@ -166,6 +166,11 @@ def _closure_end(fiber_cable, closure, fk_field, rear_ports):
     return list(rear_ports)
 
 
+def _length_unit(cable):
+    """The unit a piece of ``cable`` is measured in: the cable's own, or meters when it had no length."""
+    return cable.length_unit or CableLengthUnitChoices.UNIT_METER
+
+
 def _terminate(cable, end, rear_ports):
     setattr(cable, f"{end.lower()}_terminations", rear_ports)
     cable.full_clean()
@@ -186,8 +191,8 @@ def reterminate_end(fiber_cable, end, closure, *, rear_ports=None, length=None, 
 
     The strands are linked to ``rear_ports`` of the closure (fresh splice
     ports when omitted) and the Cable is re-terminated on them. The same
-    saves set the Cable's ``length`` (None clears it: the old length no
-    longer holds) and any FiberCable ``marks`` given (``start_mark``,
+    saves set the Cable's ``length`` in its own unit (None clears it: the
+    old length no longer holds) and any FiberCable ``marks`` given (``start_mark``,
     ``end_mark``). Nothing on the old end's device changes.
     """
     cable = fiber_cable.cable
@@ -201,9 +206,7 @@ def reterminate_end(fiber_cable, end, closure, *, rear_ports=None, length=None, 
     )
     with fms_portmapping_bypass():
         cable.snapshot()
-        cable.length = length
-        if length is not None and not cable.length_unit:
-            cable.length_unit = CableLengthUnitChoices.UNIT_METER
+        cable.length, cable.length_unit = length, _length_unit(cable)
         _terminate(cable, end, _closure_end(fiber_cable, closure, fk_field, rear_ports))
     if marks:
         fiber_cable.snapshot()
@@ -226,7 +229,7 @@ def tail_piece(fiber_cable, closure, far, *, rear_ports=None, length=None, **mar
     with fms_portmapping_bypass():
         new_cable = Cable(
             length=length,
-            length_unit=(cable.length_unit or CableLengthUnitChoices.UNIT_METER) if length is not None else None,
+            length_unit=_length_unit(cable),
             **{field: getattr(cable, field) for field in COPIED_CABLE_FIELDS},
         )
         new_cable.save()
@@ -274,7 +277,6 @@ def split_cable(fiber_cable, closure, *, cut=None, resume=None, a_side_rear_port
     """
     check_split(fiber_cable, closure, a_side_rear_ports=a_side_rear_ports, b_side_rear_ports=b_side_rear_ports)
     resume = resume or cut
-    unit = fiber_cable.cable.length_unit or CableLengthUnitChoices.UNIT_METER
     tail_extent = {
         "length": length_after(fiber_cable, resume) if resume else None,
         "start_mark": resume.mark if resume else None,
@@ -285,7 +287,7 @@ def split_cable(fiber_cable, closure, *, cut=None, resume=None, a_side_rear_port
         "B",
         closure,
         rear_ports=a_side_rear_ports,
-        length=cut.length_before(unit) if cut else None,
+        length=cut.length_before(_length_unit(fiber_cable.cable)) if cut else None,
         end_mark=cut.mark if cut else None,
     )
     new_fc = tail_piece(fiber_cable, closure, far, rear_ports=b_side_rear_ports, **tail_extent)

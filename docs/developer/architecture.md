@@ -201,6 +201,26 @@ reconcile.
 `enqueue_devices(device_ids, reason)` buffers per transaction and writes
 `PathAnalysisQueue` rows on commit; `schedule_analysis()` enqueues the
 `Fiber path analysis` job one window later unless one is already pending.
+`collecting(reason)` is a context manager for operations that save thousands
+of plant rows at once: every enqueue made inside it is gathered and each
+device is queued once when the block ends, and nothing is queued when it
+raises. Signals still fire inside it, so change logging is unaffected.
+
+### `repair.py` and `repair_place.py` -- Cutting a cable
+
+`repair.py` holds the plant primitives: `reterminate_end()` moves one end of
+a FiberCable to a closure, `tail_piece()` builds the new cable that takes over
+the freed end, `split_cable()` is the two together, `splice_through()` joins
+two pieces with live splices and `record_joints()` files them in an archived
+splice plan. `insert_slack_loop_into_closure()` is built on them, and
+`fiber_cable_to_repair()` is the permission gate.
+
+`repair_place.py` knows nothing about ports. It turns a cut into a `Cut`
+(sheath mark and meters from the A end, `cut_position()`), places a point or
+a range against the cuts (`classify()`), and moves what hangs off the cable
+to the piece it lies on: slack loops and open faults
+(`redistribute_to_tail()`, `move_fault()`) and netbox-pathways route
+segments (`route_cut()`, `move_route_tail()`).
 
 ### `jobs.py` -- Background jobs
 
