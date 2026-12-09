@@ -3,6 +3,7 @@
 import threading
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.models import Job
@@ -153,50 +154,45 @@ class TestAdvisoryLock(TestCase):
 
 
 class TestSeedViaCablesAfterMigrate(TestCase):
-    """After a migrate, one reconcile is enqueued when assignments exist and the via-cable index is empty (#241)."""
+    """The migrate that creates the via-cable index enqueues one reconcile when assignments exist (#241)."""
+
+    INDEX = SimpleNamespace(app_label="netbox_fms", name="0043_fiberstrandpathviacable")
 
     @classmethod
     def setUpTestData(cls):
         cls.rig = make_patched_route("SEED")
         cls.path = analyzed_path(cls.rig.strand)
 
-    def migrated(self, using="default"):
+    def migrated(self, using="default", plan=None):
+        plan = [(self.INDEX, False)] if plan is None else plan
         with patch.object(PathReconcileJob, "enqueue") as enqueue:
-            seed_via_cables_after_migrate(sender=None, using=using)
+            seed_via_cables_after_migrate(sender=None, using=using, plan=plan)
         return enqueue
 
     def assign(self, **fields):
         circuit = FiberCircuit.objects.create(name="SEED-C", strand_count=1)
         return assign_strand_path(circuit, self.path, **fields)
 
-    def test_enqueues_once_for_any_assignment_over_an_empty_index(self):
+    def test_enqueues_once_for_any_assignment_when_the_index_is_created(self):
         self.assign(active=False)
-        FiberStrandPathViaCable.objects.all().delete()
         self.migrated().assert_called_once_with()
 
     def test_does_nothing_without_assignments(self):
-        FiberStrandPathViaCable.objects.all().delete()
         self.migrated().assert_not_called()
 
-    def test_does_nothing_when_the_index_is_filled_or_on_another_database(self):
+    def test_only_the_migrate_that_creates_the_index_enqueues(self):
+        """A plant with assignments but no patch cord keeps an empty index; later migrates must not re-enqueue."""
         self.assign()
-        self.migrated().assert_not_called()
         FiberStrandPathViaCable.objects.all().delete()
+        self.migrated(plan=[]).assert_not_called()
+        self.migrated(plan=[(self.INDEX, True)]).assert_not_called()
         self.migrated(using="replica").assert_not_called()
-
-    def test_does_nothing_when_the_index_table_is_not_there(self):
-        self.assign()
-        FiberStrandPathViaCable.objects.all().delete()
-        with patch("netbox_fms.jobs.connection") as connection:
-            connection.introspection.table_names.return_value = []
-            self.migrated().assert_not_called()
 
     def test_a_failed_enqueue_is_logged_and_does_not_fail_the_migrate(self):
         self.assign()
-        FiberStrandPathViaCable.objects.all().delete()
         with (
             patch.object(PathReconcileJob, "enqueue", side_effect=ConnectionError("no redis")),
             self.assertLogs("netbox_fms.jobs", level="WARNING") as logs,
         ):
-            seed_via_cables_after_migrate(sender=None, using="default")
+            seed_via_cables_after_migrate(sender=None, using="default", plan=[(self.INDEX, False)])
         assert "reconcile_fiber_paths" in logs.output[0]

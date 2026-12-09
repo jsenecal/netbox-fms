@@ -49,7 +49,7 @@ from a path end onto an equipment interface is not recorded.
 
 The index arrived after the paths themselves, and only a reconcile run by a
 version that knows it fills it. On upgrade the plugin enqueues one reconcile
-after `migrate` when assignments exist and the index is empty. That job fills
+after the `migrate` that creates the index, when assignments exist. That job fills
 the index only when the worker that runs it was started on the new version: a
 worker left running during `migrate` still has the old code loaded, completes
 the job without writing the index, and the next reconcile is the scheduled

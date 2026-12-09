@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 a fiber path reconcile run by the new version fills it. Until then patch
 cords, jumpers and the ports behind them are as unprotected as before the
 upgrade, while the assignments look healthy. After `migrate`, the plugin
-enqueues one reconcile when assignments exist and the index is empty, but
+enqueues one reconcile, on the migrate that applies 0043, when assignments exist; but
 that job only fills the index when the worker that picks it up already runs
 the new version. A worker left running during `migrate` (the usual order of
 a NetBox upgrade, where the services are restarted last) still has the old
