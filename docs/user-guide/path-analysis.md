@@ -36,6 +36,27 @@ Splices are implied: two consecutive strand hops that meet at a closure are
 spliced there. The provider span contributes no loss; it documents that a
 fiber crosses a provider circuit, nothing more.
 
+### Via cables
+
+A cable between two front ports -- a splice jumper, or a patch cord between
+two panels -- is not a hop. The analysis records each one the path runs
+through in a separate via-cable index (`FiberStrandPathViaCable`: the cable
+and the front port on each of its ends). The index exists for
+[circuit protection](fiber-circuits.md#circuit-protection) only: hops, route
+keys and assigned-hop snapshots ignore it, so re-making a jumper between the
+same two ports updates the index without touching any assignment. The cord
+from a path end onto an equipment interface is not recorded.
+
+The index arrived after the paths themselves, and only a reconcile run by a
+version that knows it fills it. On upgrade the plugin enqueues one reconcile
+after the `migrate` that creates the index, when assignments exist. That job fills
+the index only when the worker that runs it was started on the new version: a
+worker left running during `migrate` still has the old code loaded, completes
+the job without writing the index, and the next reconcile is the scheduled
+one. After restarting the services, unless the worker was stopped during
+`migrate`, run `python manage.py reconcile_fiber_paths`. Until the index is
+filled, patch cords and jumpers on assigned routes are not protected.
+
 ---
 
 ## Ends and completeness
@@ -127,7 +148,8 @@ How a run behaves:
   is deleted; the next run retries everything.
 - The `Fiber path reconcile` system job rebuilds every path from the whole
   plant every `path_reconcile_interval_minutes` (default 1440, daily) and
-  repairs anything that bypassed the signals. It runs when the worker starts.
+  repairs anything that bypassed the signals. It first runs when a worker
+  starts after the plugin is installed, then on its schedule.
 - To reconcile immediately, run:
 
 ```bash

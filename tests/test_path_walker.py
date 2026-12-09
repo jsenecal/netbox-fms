@@ -25,6 +25,7 @@ from netbox_fms.path_graph import (
     fp_node,
     load_plant,
     orphan_chains,
+    route_key_for,
     rp_node,
     walk_all,
     walk_from,
@@ -40,6 +41,7 @@ from tests.conftest import (
     make_closure_with_tray,
     make_mapped_endpoint,
     make_mapped_rear_ports,
+    make_patched_route,
     make_provider_circuit,
 )
 
@@ -529,3 +531,39 @@ class TestProposed(TestCase):
         plant = load_plant([self.dev_a.pk])
         (chain,) = walk_from(plant, rp_node(mapping.rear_port_id, mapping.rear_port_position))
         assert OPEN_CABLE_END in (chain.end_a, chain.end_b)
+
+
+class TestViaCables(TestCase):
+    """Front-to-front cables are carried beside the hops, never among them (#241)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.rig = make_patched_route("WVIA")
+
+    def test_patch_cord_is_a_via_cable_and_leaves_hops_and_route_key_alone(self):
+        rig = self.rig
+        chain = chain_from(rig.x1)
+        assert chain.via == [(rig.patch.pk, rig.a1.pk, rig.b1.pk)]
+        assert chain.hops == [("strand", rig.strand.pk), ("cable", rig.trunk.pk)]
+        assert chain.route_key == route_key_for([rig.fiber_cable.cable_id, rig.trunk.pk])
+        assert chain.end_b.port_id == rig.d1.pk
+
+    def test_splice_jumper_is_a_via_cable(self):
+        pair = make_closure_pair("WVJ")
+        fct = self.rig.fiber_cable.fiber_cable_type
+        far, _ = create_closure_cable(device_a=self.rig.dev_x, device_b=pair.dev_a, fiber_cable_type=fct)
+        landing = far.fiber_strands.get().front_port_a
+        # Cabled from the far strand's landing: the via row keeps the cable's own ends, not the walk's.
+        jumper = connect_front_ports(landing, self.rig.x1)
+        chain = chain_from(self.rig.d1)
+        assert set(chain.via) == {
+            (self.rig.patch.pk, self.rig.a1.pk, self.rig.b1.pk),
+            (jumper.pk, landing.pk, self.rig.x1.pk),
+        }
+
+    def test_equipment_cord_on_a_path_end_is_not_a_via_cable(self):
+        iface = Interface.objects.create(device=self.rig.dev_d, name="eth0", type="1000base-t")
+        cord = Cable.objects.create(a_terminations=[self.rig.d1], b_terminations=[iface])
+        chain = chain_from(self.rig.x1)
+        assert cord.pk not in {cable_id for cable_id, _a, _b in chain.via}
+        assert len(chain.via) == 1

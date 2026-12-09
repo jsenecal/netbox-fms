@@ -10,7 +10,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, models, transaction
-from django.db.models import Case, Count, IntegerField, Prefetch, Q, Value, When
+from django.db.models import Case, Count, IntegerField, Prefetch, ProtectedError, Q, Value, When
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -155,6 +155,7 @@ from .services import (
     ASSIGNMENT_REFERENCE_LOOKUPS,
     UNASSIGNED_TRAY_ID,
     NeedsMappingConfirmation,
+    PlanNotApplicable,
     apply_diff,
     auto_assign_tubes,
     create_closure_cable,
@@ -2706,6 +2707,11 @@ class DevicePendingWorkView(generic.ObjectView):
                 count=len(approved_plans),
             )
             messages.success(request, msg)
+        except PlanNotApplicable as e:
+            messages.error(request, " ".join(e.messages))
+        except ProtectedError as e:
+            # A delete guard refused what the checks above let through; everything rolled back.
+            messages.error(request, e.args[0])
         except (ValueError, ValidationError, IntegrityError) as e:
             messages.error(request, str(e))
 

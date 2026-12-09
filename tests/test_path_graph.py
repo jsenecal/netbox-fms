@@ -71,3 +71,10 @@ def test_unmatched_connector_on_a_multi_rear_port_cable_does_not_cross():
     """Near connector has no far match and an end carries two rear ports: refuse to guess."""
     near_terms = [_term(1, 1), _term(2, 2)]
     assert pair_far_rear_port_termination(1, near_terms, [_term(11, 3)]) is None
+
+
+def test_reversed_keeps_the_via_cables():
+    """A via cable is named by its own ends, so it reads the same whichever way the path runs (#241)."""
+    chain = Chain([("strand", 1), ("cable", 2)], OPEN_CABLE_END, OPEN_CABLE_END, [10, 2], via=[(7, 70, 71)])
+    assert chain.reversed().via == [(7, 70, 71)]
+    assert Chain([("strand", 1)], OPEN_CABLE_END, OPEN_CABLE_END, [10]).via == []

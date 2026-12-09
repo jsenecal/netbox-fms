@@ -528,6 +528,55 @@ def assign_strand_path(circuit, strand_path, position=None, **fields):
     return FiberCircuitPath.objects.create(circuit=circuit, strand_path=strand_path, position=position, **fields)
 
 
+def make_patched_route(prefix, far_trunk=True):
+    """The plant of a fiber that leaves its strand through a patch cord onto another panel.
+
+    Strand ``strand`` runs from ``x1`` (on ``dev_x``) to ``a1`` (on ``dev_a``); ``patch`` joins
+    ``a1`` to ``b1`` on ``dev_b``, mapped to rear port ``br``. With ``far_trunk`` the plain cable
+    ``trunk`` carries on from ``br`` to ``dr`` on ``dev_d``, mapped to the LC port ``d1``; without
+    it nothing is cabled on ``br`` and the fiber ends there.
+    """
+    from dcim.models import Cable
+
+    from netbox_fms.models import FiberCableType
+    from netbox_fms.services import create_closure_cable
+
+    pair = make_closure_pair(prefix)
+    fct = FiberCableType.objects.create(
+        manufacturer=pair.mfr, model=f"{prefix}-1", strand_count=1, construction="tight_buffer"
+    )
+    fiber_cable, _ = create_closure_cable(device_a=pair.dev_a, device_b=pair.dev_b, fiber_cable_type=fct)
+    strand = fiber_cable.fiber_strands.get()
+    panel_b = make_mapped_endpoint(f"{prefix}B")
+    rig = SimpleNamespace(
+        dev_x=pair.dev_a,
+        dev_a=pair.dev_b,
+        dev_b=panel_b.closure,
+        fiber_cable=fiber_cable,
+        strand=strand,
+        x1=strand.front_port_a,
+        a1=strand.front_port_b,
+        b1=panel_b.fp,
+        br=panel_b.rp,
+    )
+    rig.patch = connect_front_ports(rig.a1, rig.b1)
+    if far_trunk:
+        panel_d = make_mapped_endpoint(f"{prefix}D")
+        rig.dev_d, rig.d1, rig.dr = panel_d.closure, panel_d.fp, panel_d.rp
+        rig.trunk = Cable.objects.create()
+        connect_tube_cable(rig.trunk, [(rig.br, rig.dr)])
+    return rig
+
+
+def analyzed_path(strand):
+    """Reconcile the plant and return the stored path that holds this strand."""
+    from netbox_fms.models import FiberStrandPath
+    from netbox_fms.path_analysis import run_reconcile
+
+    run_reconcile()
+    return FiberStrandPath.objects.get(hops__strand=strand)
+
+
 def make_cable_between(label, a_device, b_device, length=None):
     """A labelled dcim Cable from a new front port on a_device to one on b_device, optionally with a length in m."""
     from dcim.models import Cable

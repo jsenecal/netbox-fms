@@ -45,6 +45,8 @@ erDiagram
     FiberStrandPathHop }o--o| FiberStrand : "strand"
     FiberStrandPathHop }o--o| Cable : "cable (dcim)"
     FiberStrandPathHop }o--o| Circuit : "provider circuit (circuits)"
+    FiberStrandPath ||--o{ FiberStrandPathViaCable : "runs through"
+    FiberStrandPathViaCable }o--|| Cable : "cable (dcim)"
     FiberCircuit ||--o{ RouteChangeAuthorization : "authorized by"
     PathAnomaly }o--o| FiberStrand : "strand"
     PathAnalysisQueue }o--|| Device : "device (dcim)"
@@ -104,6 +106,7 @@ Created automatically by `FiberCable._instantiate_components()` when a new
 | `FiberCircuitPath` | A circuit's assignment of one analyzed `FiberStrandPath`: the assigned-hops snapshot, `active`, `is_broken` / `broken_reason`, loss fields. |
 | `FiberStrandPath` | One continuous fiber chain between two classified ends, derived by the analysis (internal model, read-only UI and API). Carries completeness, `route_key`, `is_proposed` and `is_defective`. |
 | `FiberStrandPathHop` | One ordered step of a path: a strand, a plain cable (no FiberCable) or a provider circuit. |
+| `FiberStrandPathViaCable` | A front-to-front cable a path runs through (patch cord or splice jumper) with the front port on each of its ends. Written by the analysis beside the hops, read only by circuit protection; no UI or API. |
 | `PathAnomaly` | A plant shape the analysis refused to trace (too many connections, loop, dangling reference). |
 | `RouteChangeAuthorization` | Records that an approved change may re-route a circuit without breaking it; consumed by the analysis. |
 | `PathAnalysisQueue` | One row per plant change per touched device, waiting for the next analysis run. |

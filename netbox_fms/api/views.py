@@ -3,7 +3,7 @@ from collections import OrderedDict
 from dcim.models import CableTermination, Device, FrontPort, Module
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, models, transaction
-from django.db.models import Count
+from django.db.models import Count, ProtectedError
 from netbox.api.authentication import TokenPermissions
 from netbox.api.viewsets import NetBoxModelViewSet
 from rest_framework import status
@@ -334,6 +334,9 @@ class SplicePlanViewSet(NetBoxModelViewSet):
             return Response(result)
         except PlanNotApplicable as e:
             return Response({"error": " ".join(e.messages)}, status=status.HTTP_409_CONFLICT)
+        except ProtectedError as e:
+            # A delete guard refused what the checks above let through; the apply rolled back.
+            return Response({"error": e.args[0]}, status=status.HTTP_409_CONFLICT)
         except (ValueError, ValidationError) as e:
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 

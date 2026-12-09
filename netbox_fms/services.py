@@ -56,7 +56,7 @@ UNASSIGNED_TRAY_ID = 0
 
 
 class PlanNotApplicable(ValidationError):  # noqa: N818
-    """Raised when a splice plan is not in a status that allows applying."""
+    """Raised when a splice plan cannot be applied: wrong status, or it would cut an assigned circuit."""
 
 
 class NeedsMappingConfirmation(Exception):  # noqa: N818
@@ -1226,22 +1226,32 @@ def import_live_state(plan):
     }
 
 
-# The front ports an assignment touches: its path ends and the ports its
-# strands land on. Rear ports and splice entries are not stored hops; they
-# protect through these front ports, so the reference types the protecting
-# endpoint accepted before the hop index keep working.
+# The front ports an assignment touches: its path ends, the ports its
+# strands land on and both ends of every front-to-front cable on the route
+# (a patch cord onto another panel lands on a port no strand reaches).
+# Rear ports and splice entries are not stored hops; they protect through
+# these front ports, so the reference types the protecting endpoint
+# accepted before the hop index keep working.
 _ASSIGNED_FRONT_PORTS = (
     "strand_path__end_a_port",
     "strand_path__end_b_port",
     "strand_path__hops__strand__front_port_a",
     "strand_path__hops__strand__front_port_b",
+    "strand_path__via_cables__front_port_a",
+    "strand_path__via_cables__front_port_b",
 )
 
 # The reference types the protecting endpoint and the delete guards accept,
 # each mapped to the lookups from an assignment to that object. A cable is
-# crossed either as a plain-cable hop or through a strand of its FiberCable.
+# crossed as a plain-cable hop, through a strand of its FiberCable, or as a
+# patch cord or splice jumper between two front ports of the route. The
+# cord from a path end onto an equipment interface is not on the route.
 ASSIGNMENT_REFERENCE_LOOKUPS = {
-    "cable": ("strand_path__hops__cable_id", "strand_path__hops__strand__fiber_cable__cable_id"),
+    "cable": (
+        "strand_path__hops__cable_id",
+        "strand_path__hops__strand__fiber_cable__cable_id",
+        "strand_path__via_cables__cable_id",
+    ),
     "fiber_strand": ("strand_path__hops__strand_id",),
     "provider_circuit": ("strand_path__hops__provider_circuit_id",),
     "front_port": tuple(f"{port}_id" for port in _ASSIGNED_FRONT_PORTS),
@@ -1338,11 +1348,16 @@ def broken_circuits_on(obj, user):
 
 
 def protecting_assignments(reference, ids, user=None):
-    """Active assignments whose path touches any of the referenced objects, in one indexed query."""
+    """Active assignments whose path touches any of the referenced objects, in one indexed query.
+
+    Each lookup is its own subquery: a single filter over all of them would
+    join the hops and the via cables of a path against each other.
+    """
+    ids = list(ids)
     condition = Q()
     for lookup in ASSIGNMENT_REFERENCE_LOOKUPS[reference]:
-        condition |= Q(**{f"{lookup}__in": list(ids)})
-    return active_assignments(user).filter(condition).distinct()
+        condition |= Q(pk__in=FiberCircuitPath.objects.filter(**{f"{lookup}__in": ids}).values("pk"))
+    return active_assignments(user).filter(condition)
 
 
 def _reference_rows(reference, ids, user):
@@ -1388,6 +1403,10 @@ def apply_diff(plan):
     cables for "remove". Only approved plans may be applied; the check
     lives here so every apply path honours the approval workflow. On
     success the plan is archived. Returns {"added": int, "removed": int}.
+
+    Raises PlanNotApplicable, deleting nothing, when a cable the apply
+    would delete carries an active fiber circuit assignment. Applying a
+    plan never bypasses assignment protection.
     """
     if plan.status != SplicePlanStatusChoices.APPROVED:
         raise PlanNotApplicable(
@@ -1397,7 +1416,6 @@ def apply_diff(plan):
     diff = compute_diff(plan)
 
     fp_ct = ContentType.objects.get_for_model(FrontPort)
-    removed = 0
 
     # Deduplicate inter-platter pairs (same pair appears on both trays)
     all_adds = set()
@@ -1408,33 +1426,36 @@ def apply_diff(plan):
         for pair in tray_diff["remove"]:
             all_removes.add(tuple(pair))
 
-    with transaction.atomic():
-        # Process removals
-        for port_a_id, port_b_id in all_removes:
-            cable_ids_a = set(
-                CableTermination.objects.filter(termination_type=fp_ct, termination_id=port_a_id).values_list(
-                    "cable_id", flat=True
-                )
+    def cables_on(port_id):
+        return set(
+            CableTermination.objects.filter(termination_type=fp_ct, termination_id=port_id).values_list(
+                "cable_id", flat=True
             )
-            cable_ids_b = set(
-                CableTermination.objects.filter(termination_type=fp_ct, termination_id=port_b_id).values_list(
-                    "cable_id", flat=True
-                )
-            )
-            common = cable_ids_a & cable_ids_b
-            for cable_id in common:
-                Cable.objects.filter(pk=cable_id).delete()
-                removed += 1
-
-        # Process additions — clear any existing terminations first (re-splice case)
-        add_port_ids = {p for pair in all_adds for p in pair}
-        conflicting_terms = CableTermination.objects.filter(
-            termination_type=fp_ct,
-            termination_id__in=add_port_ids,
         )
-        conflicting_cable_ids = set(conflicting_terms.values_list("cable_id", flat=True))
-        if conflicting_cable_ids:
-            Cable.objects.filter(pk__in=conflicting_cable_ids).delete()
+
+    with transaction.atomic():
+        removed_ids = set()
+        for port_a_id, port_b_id in all_removes:
+            removed_ids |= cables_on(port_a_id) & cables_on(port_b_id)
+        # Whatever else is cabled on a port about to be spliced is in the way (the re-splice case).
+        add_port_ids = {p for pair in all_adds for p in pair}
+        conflicting_ids = set(
+            CableTermination.objects.filter(termination_type=fp_ct, termination_id__in=add_port_ids).values_list(
+                "cable_id", flat=True
+            )
+        )
+        doomed_ids = removed_ids | conflicting_ids
+        # The callers only check the ports the plan names. A live splice the plan leaves out is
+        # removed all the same, and a patch cord in the way of an addition is no splice of this
+        # closure at all, so the cables themselves are checked before anything is deleted.
+        circuit_names = sorted(set(protecting_assignments("cable", doomed_ids).values_list("circuit__name", flat=True)))
+        if circuit_names:
+            raise PlanNotApplicable(
+                f"Cannot apply plan '{plan}': it would remove splices or patch cables carrying "
+                f"active fiber circuit(s): {', '.join(circuit_names)}"
+            )
+        Cable.objects.filter(pk__in=doomed_ids).delete()
+        removed = len(removed_ids)
 
         added = len(create_splices(plan.closure, [SpliceSpec(a, b) for a, b in sorted(all_adds)]))
 
