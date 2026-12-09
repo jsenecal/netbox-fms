@@ -214,3 +214,15 @@ class FaultSideTests(TestCase):
         assert fault_side(FiberFault(located_at_id=2), BOTH, 1, 2) == "b"
         assert fault_side(FiberFault(located_at_id=1), BOTH, 1, 2) == "a"
         assert fault_side(FiberFault(), BOTH, 1, 2) == "unknown"
+
+
+def test_cut_position_on_a_cable_whose_marks_count_down():
+    """The start mark is read at the A end whichever way the marks run, so the distance grows as the mark falls."""
+    cable = _cable(start_mark=900, end_mark=100)
+    assert cut_position(cable, mark=Decimal(700)) == Cut(mark=Decimal(700), distance_m=Decimal(200))
+    assert cut_position(cable, distance_m=Decimal(200)) == Cut(mark=Decimal(700), distance_m=Decimal(200))
+    with pytest.raises(ValidationError):
+        cut_position(cable, mark=Decimal(950))
+    falling = Cuts(a=Cut(mark=Decimal(700)), b=Cut(mark=Decimal(670)))
+    assert [classify((m, m), falling, "mark") for m in (800, 685, 300)] == ["a", "section", "b"]
+    assert classify((720, 700), falling, "mark") == "a"

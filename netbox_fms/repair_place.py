@@ -13,10 +13,19 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
-from utilities.conversion import to_meters
 
 from . import pathways_compat
-from .fault_location import boundaries_touching, cable_length_m, location_nodes, route_legs
+from .fault_location import (
+    boundaries_touching,
+    dcim_length_m,
+    distance_mark,
+    distance_past_cable,
+    from_meters,
+    location_nodes,
+    mark_distance_m,
+    mark_within_cable,
+    route_legs,
+)
 
 A = "a"
 SECTION = "section"
@@ -24,7 +33,6 @@ B = "b"
 STRADDLES = "straddles"
 UNKNOWN = "unknown"
 
-CENTS = Decimal("0.01")
 NOTE_DISTANCE_LOST = "The cable was cut and the distance could not be carried over to this piece."
 
 
@@ -37,7 +45,7 @@ class Cut:
 
     def length_before(self, unit):
         """The length of the piece from the A end to this cut, in ``unit``; None when the distance is unknown."""
-        return None if self.distance_m is None else _from_meters(self.distance_m, unit)
+        return None if self.distance_m is None else from_meters(self.distance_m, unit)
 
 
 @dataclass(frozen=True)
@@ -48,17 +56,12 @@ class Cuts:
     b: Cut | None = None
 
 
-def _from_meters(meters, unit):
-    return (Decimal(meters) / to_meters(1, unit)).quantize(CENTS)
-
-
 def length_after(fiber_cable, cut):
     """The length of the piece from ``cut`` to the B end, in the cable's unit; None when it cannot be known."""
-    cable = fiber_cable.cable
-    if cable.length is None or cut.distance_m is None:
+    length = dcim_length_m(fiber_cable.cable)
+    if length is None or cut.distance_m is None or cut.distance_m > length:
         return None
-    rest = to_meters(cable.length, cable.length_unit) - cut.distance_m
-    return _from_meters(rest, cable.length_unit) if rest >= 0 else None
+    return from_meters(length - cut.distance_m, fiber_cable.cable.length_unit)
 
 
 def cut_position(fiber_cable, *, mark=None, distance_m=None):
@@ -69,21 +72,15 @@ def cut_position(fiber_cable, *, mark=None, distance_m=None):
     """
     if (mark is None) == (distance_m is None):
         raise ValidationError("A cut is given as a sheath mark or as a distance from the A end, not both.")
-    unit = fiber_cable.fiber_cable_type.mark_unit
-    start, end = fiber_cable.start_mark, fiber_cable.end_mark
-    convertible = bool(unit) and start is not None
     if mark is not None:
-        if start is not None and end is not None and not start <= mark <= end:
-            raise ValidationError(f"Mark {mark} is outside the cable's marks ({start} to {end}).")
-        if convertible:
-            distance_m = to_meters(mark - start, unit)
-    else:
-        length = cable_length_m(fiber_cable)
-        if distance_m < 0 or (length is not None and distance_m > length):
-            raise ValidationError(f"A cut {distance_m} m from the A end is past the end of the cable.")
-        if convertible:
-            mark = start + _from_meters(distance_m, unit)
-    return Cut(mark=mark, distance_m=distance_m)
+        if not mark_within_cable(fiber_cable, mark):
+            raise ValidationError(
+                f"Mark {mark} is outside the cable's marks ({fiber_cable.start_mark} to {fiber_cable.end_mark})."
+            )
+        return Cut(mark=mark, distance_m=mark_distance_m(fiber_cable, mark))
+    if distance_m < 0 or distance_past_cable(fiber_cable, distance_m):
+        raise ValidationError(f"A cut {distance_m} m from the A end is past the end of the cable.")
+    return Cut(mark=distance_mark(fiber_cable, distance_m), distance_m=distance_m)
 
 
 def classify(item_range, cuts, axis):
@@ -93,12 +90,17 @@ def classify(item_range, cuts, axis):
     the stretch between them (everything, when there is no cut on a side),
     ``straddles`` for a range a cut runs through, and ``unknown`` when the
     item or a cut has no value on this axis. A point equal to a cut is on
-    the stretch; a range that only touches a cut is not.
+    the stretch; a range that only touches a cut is not. Two cuts whose
+    marks fall from ``a`` to ``b`` are read as marks that count down.
     """
     low, high = item_range
     a_cut, b_cut = (None if cut is None else getattr(cut, axis) for cut in (cuts.a, cuts.b))
     if low is None or high is None or (cuts.a and a_cut is None) or (cuts.b and b_cut is None):
         return UNKNOWN
+    if a_cut is not None and b_cut is not None and a_cut > b_cut:
+        # Sheath marks that count down from the A end: mirror the axis so it rises from A to B.
+        a_cut, b_cut, low, high = -a_cut, -b_cut, -low, -high
+    low, high = min(low, high), max(low, high)
     is_range = low < high
     if a_cut is not None and (high < a_cut or (is_range and high == a_cut)):
         return A

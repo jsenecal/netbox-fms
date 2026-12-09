@@ -1360,19 +1360,15 @@ class FiberFault(NetBoxModel):
         if self.located_at_id is not None and (stored is None or stored["located_at_id"] != self.located_at_id):
             if self.located_at_id not in cable_device_ids(self.fiber_cable.cable_id):
                 return {"located_at": _("The device does not terminate this cable.")}
-        if self.distance_from_a is not None and (stored is None or stored["distance_from_a"] != self.distance_from_a):
-            from .fault_location import cable_length_m
+        from .fault_location import distance_past_cable, mark_within_cable
 
-            length = cable_length_m(self.fiber_cable)
-            if length is not None and self.distance_from_a > length:
+        if self.distance_from_a is not None and (stored is None or stored["distance_from_a"] != self.distance_from_a):
+            if distance_past_cable(self.fiber_cable, self.distance_from_a):
                 return {"distance_from_a": _("The distance runs past the end of the cable.")}
-        cable = self.fiber_cable
         if (
             self.location_mark is not None
             and (stored is None or stored["location_mark"] != self.location_mark)
-            and cable.start_mark is not None
-            and cable.end_mark is not None
-            and not min(cable.start_mark, cable.end_mark) <= self.location_mark <= max(cable.start_mark, cable.end_mark)
+            and not mark_within_cable(self.fiber_cable, self.location_mark)
         ):
             return {"location_mark": _("Location mark must lie between the cable's start and end marks.")}
         return {}
