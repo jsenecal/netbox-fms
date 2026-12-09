@@ -17,6 +17,7 @@ from tests.conftest import (
     make_infra,
     make_provider_circuit,
     make_route,
+    make_routed_fiber_cable,
     make_strand_path,
 )
 
@@ -46,15 +47,13 @@ class TestFaultLocationEstimate(TestCase):
         )
 
         # Jacket-mark rig: cable M, marks 1000..1330 m, 330 m long, route 100/100/100.
-        cls.m = FiberCable.objects.create(
-            cable=make_cable_between("M", d0, d2, 330), fiber_cable_type=marked, start_mark=1000, end_mark=1330
+        cls.m, cls.m_segments = make_routed_fiber_cable(
+            "M", d0, d2, marked, [100.0, 100.0, 100.0], length=330, start_mark=1000, end_mark=1330
         )
-        cls.m_segments = make_route(cls.m.cable, [100.0, 100.0, 100.0])
 
         # OTDR rig: X (D0 -> D1, 120 m) spliced at D1 to Y (D1 -> D2, 330 m, route 100/100/100).
         cls.x = FiberCable.objects.create(cable=make_cable_between("X", d0, d1, 120), fiber_cable_type=plain)
-        cls.y = FiberCable.objects.create(cable=make_cable_between("Y", d1, d2, 330), fiber_cable_type=plain)
-        cls.y_segments = make_route(cls.y.cable, [100.0, 100.0, 100.0])
+        cls.y, cls.y_segments = make_routed_fiber_cable("Y", d1, d2, plain, [100.0, 100.0, 100.0], length=330)
         cls.xs = land_strands(cls.x, _strand_ports(d0, "XA"))
         land_strands(cls.x, _strand_ports(d1, "XB"), fk="front_port_b")
         cls.ys = land_strands(cls.y, _strand_ports(d1, "YA"))

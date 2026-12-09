@@ -23,6 +23,7 @@ from tests.conftest import (
     make_cable_between,
     make_infra,
     make_route,
+    make_routed_fiber_cable,
     superuser_client,
     ui_client_with,
 )
@@ -302,9 +303,10 @@ class RoutedFaultWorld:
         fct = FiberCableType.objects.create(
             manufacturer=mfr, model="FaultLoc-TB-4", construction=ConstructionChoices.TIGHT_BUFFER, strand_count=4
         )
-        cls.cable = make_cable_between("FL", cls.end_device, cls.far_device, 300)
-        cls.fc = FiberCable.objects.create(cable=cls.cable, fiber_cable_type=fct)
-        cls.segments = make_route(cls.cable, [100.0, 200.0])
+        cls.fc, cls.segments = make_routed_fiber_cable(
+            "FL", cls.end_device, cls.far_device, fct, [100.0, 200.0], length=300
+        )
+        cls.cable = cls.fc.cable
 
 
 class TestFaultLocationValidation(RoutedFaultWorld, TestCase):
@@ -395,12 +397,12 @@ class TestFaultLocationSurfaces(RoutedFaultWorld, AuthedAPIClientMixin, TestCase
         self.assertEqual(form.errors["route_pathway"], ["The pathway is not on this cable's route."])
 
     def test_form_pathway_on_a_cable_without_length_errors(self):
-        unmeasured = make_cable_between("FL4", self.end_device, self.far_device)
-        fc = FiberCable.objects.create(cable=unmeasured, fiber_cable_type=self.fc.fiber_cable_type)
-        pathway = make_route(unmeasured, [50.0])[0].pathway_id
-        form = self._form(fiber_cable=fc.pk, route_pathway=pathway)
+        fc, (segment,) = make_routed_fiber_cable(
+            "FL4", self.end_device, self.far_device, self.fc.fiber_cable_type, [50.0]
+        )
+        form = self._form(fiber_cable=fc.pk, route_pathway=segment.pathway_id)
         self.assertFalse(form.is_valid())
-        self.assertEqual(form.errors["route_pathway"], [f"Cable {unmeasured} has no length."])
+        self.assertEqual(form.errors["route_pathway"], [f"Cable {fc.cable} has no length."])
 
     def test_form_typed_distance_confirms(self):
         form = self._form(self._estimated(), distance_from_a="120")
@@ -518,7 +520,6 @@ class TestFaultLocationActions(RoutedFaultWorld, AuthedAPIClientMixin, TestCase)
             strand_count=2,
             mark_unit="m",
         )
-        cls.fault_ct = ContentType.objects.get_for_model(FiberFault)
 
     def _marked_fault(self):
         """A fault at jacket mark 200 on a cable marked 0..300: estimated 200 m from the A end."""
@@ -563,7 +564,7 @@ class TestFaultLocationActions(RoutedFaultWorld, AuthedAPIClientMixin, TestCase)
         self.client.post(self._url(fault, "re-estimate"))
 
         confirm, reestimate = ObjectChange.objects.filter(
-            changed_object_id=fault.pk, changed_object_type=self.fault_ct
+            changed_object_id=fault.pk, changed_object_type=ContentType.objects.get_for_model(FiberFault)
         ).order_by("pk")
         self.assertEqual((confirm.prechange_data or {}).get("located_at_status"), "estimated")
         self.assertEqual((reestimate.prechange_data or {}).get("located_at_status"), "estimated")

@@ -12,12 +12,11 @@ from netbox_pathways.registry import registry
 
 from netbox_fms.choices import ConstructionChoices, FiberFaultLocatedAtStatusChoices, FiberFaultStatusChoices
 from netbox_fms.fault_map import fault_segment_features, parse_bbox
-from netbox_fms.models import FiberCable, FiberCableType, FiberFault
+from netbox_fms.models import FiberCableType, FiberFault
 from tests.conftest import (
     create_fault_with_location,
-    make_cable_between,
     make_infra,
-    make_route,
+    make_routed_fiber_cable,
     superuser_client,
     user_with,
 )
@@ -37,9 +36,9 @@ class TestFaultMap(TestCase):
         )
         cls.cables, cls.pathways = [], []
         for index in range(2):
-            cable = make_cable_between(f"FM{index}", cls.closure, cls.quiet, 100)
-            cls.cables.append(FiberCable.objects.create(cable=cable, fiber_cable_type=fct))
-            cls.pathways.append(make_route(cable, [100.0])[0].pathway)
+            fc, (segment,) = make_routed_fiber_cable(f"FM{index}", cls.closure, cls.quiet, fct, [100.0], length=100)
+            cls.cables.append(fc)
+            cls.pathways.append(segment.pathway)
 
         def fault(cable, located_at_status=FiberFaultLocatedAtStatusChoices.NONE, **fields):
             return create_fault_with_location(fiber_cable=cable, located_at_status=located_at_status, **fields)
