@@ -79,18 +79,23 @@ def _flip(leg):
     return replace(leg, start_nodes=leg.end_nodes, end_nodes=leg.start_nodes)
 
 
+def boundaries_touching(legs, nodes):
+    """The leg boundaries any of ``nodes`` sits at; boundary i is before legs[i], len(legs) is the far end."""
+    boundaries = [legs[0].start_nodes]
+    boundaries += [before.end_nodes & after.start_nodes for before, after in zip(legs, legs[1:], strict=False)]
+    boundaries.append(legs[-1].end_nodes)
+    return [i for i, boundary in enumerate(boundaries) if boundary & nodes]
+
+
 def _placed_slack(legs, slack):
-    """Map boundary index to coiled length; boundary i sits before legs[i], len(legs) is the far end.
+    """Map boundary index to coiled length.
 
     A coil is placed only when its nodes touch exactly one boundary. A node a route revisits touches
     several, so its coil cannot be pinned down and is left to the scale factor instead.
     """
-    boundaries = [legs[0].start_nodes]
-    boundaries += [before.end_nodes & after.start_nodes for before, after in zip(legs, legs[1:], strict=False)]
-    boundaries.append(legs[-1].end_nodes)
     placed = {}
     for point in slack:
-        hits = [i for i, nodes in enumerate(boundaries) if nodes & point.nodes]
+        hits = boundaries_touching(legs, point.nodes)
         if len(hits) == 1:
             placed[hits[0]] = placed.get(hits[0], 0.0) + point.length_m
     return placed
@@ -231,23 +236,31 @@ def route_legs(cable_id):
     return _oriented(legs, cable_id)
 
 
-def slack_points(fiber_cable):
-    """The cable's slack loops as SlackPoints; loops on a cable type without a mark unit are left out."""
+def location_nodes(locations):
+    """The pathways nodes of dcim Locations: each location, and the structure it is when it has one."""
     from netbox_pathways.registry import LOCATION_IDENTITY_ACCESSOR
 
+    nodes = set()
+    for location in locations:
+        nodes.add(("location", location.pk))
+        structure = getattr(location, LOCATION_IDENTITY_ACCESSOR, None)
+        if structure is not None:
+            nodes.add(("structure", structure.pk))
+    return frozenset(nodes)
+
+
+def slack_points(fiber_cable):
+    """The cable's slack loops as SlackPoints; loops on a cable type without a mark unit are left out."""
     unit = fiber_cable.fiber_cable_type.mark_unit
     if not unit:
         return []
-    points = []
-    for loop in fiber_cable.slack_loops.select_related("location"):
-        nodes = set()
-        if loop.location is not None:
-            nodes.add(("location", loop.location.pk))
-            structure = getattr(loop.location, LOCATION_IDENTITY_ACCESSOR, None)
-            if structure is not None:
-                nodes.add(("structure", structure.pk))
-        points.append(SlackPoint(frozenset(nodes), float(to_meters(loop.loop_length, unit))))
-    return points
+    return [
+        SlackPoint(
+            location_nodes([loop.location] if loop.location is not None else []),
+            float(to_meters(loop.loop_length, unit)),
+        )
+        for loop in fiber_cable.slack_loops.select_related("location")
+    ]
 
 
 def _dcim_length_m(cable):
