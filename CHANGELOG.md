@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- D3 7.9.0 now ships with the plugin and is served from its static files
+  instead of being loaded from the jsDelivr CDN with a floating `d3@7` tag. The
+  fiber circuit path diagram and both splice editors work on a NetBox without
+  internet access and under a `script-src 'self'` Content-Security-Policy. Run
+  `manage.py collectstatic` after upgrading (#238).
+
 - The `fms_splice_closures`, `fms_slack_loops` and `fms_fault_closures`
   netbox-pathways map layers now pin each object on the pathways `Structure`
   linked to its `dcim.Location`, and fall back to the site geometry when the
