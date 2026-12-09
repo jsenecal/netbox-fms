@@ -6,10 +6,13 @@ import pytest
 from dcim.models import Cable, Device, Module, ModuleBay, ModuleType
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
+from django.contrib.messages import get_messages
+from django.db.models import ProtectedError
 from users.models import ObjectPermission
 
 from netbox_fms.choices import FiberCircuitStatusChoices, SplicePlanStatusChoices
 from netbox_fms.models import FiberCircuit, SplicePlan, SplicePlanEntry
+from netbox_fms.services import PlanNotApplicable
 from tests.conftest import assign_strand_path, connect_front_ports, make_front_port, make_infra, make_strand_path
 
 User = get_user_model()
@@ -105,6 +108,27 @@ def test_apply_all_rolls_back_on_apply_error(client):
     plan.refresh_from_db()
     assert plan.status == SplicePlanStatusChoices.APPROVED
     assert Cable.objects.count() == 0
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        pytest.param(PlanNotApplicable("would cut circuit C-1"), id="plan-not-applicable"),
+        pytest.param(ProtectedError("would cut circuit C-1", set()), id="delete-guard"),
+    ],
+)
+def test_apply_all_reports_a_protection_refusal_in_plain_words(client, refusal):
+    """A plan that would cut an assigned circuit is refused with the reason, whichever check caught it (#241)."""
+    closure, plan, _fp = _build_closure_with_plan("PWPR")
+    _login_superuser(client, "pwpr-admin")
+
+    with patch("netbox_fms.views.apply_diff", side_effect=refusal):
+        response = client.post(f"/dcim/devices/{closure.pk}/pending-work/")
+
+    assert [str(message) for message in get_messages(response.wsgi_request)] == ["would cut circuit C-1"]
+    plan.refresh_from_db()
+    assert plan.status == SplicePlanStatusChoices.APPROVED
 
 
 @pytest.mark.django_db

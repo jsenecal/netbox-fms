@@ -1,20 +1,23 @@
 """Background jobs of the fiber path analysis."""
 
+import logging
 import time
 import uuid
 from contextlib import contextmanager
 
 from django.contrib.auth import get_user_model
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, connection, transaction
 from django.http import QueryDict
 from django.utils.datastructures import MultiValueDict
 from netbox.jobs import JobRunner
 from netbox.plugins import get_plugin_config
 from utilities.request import NetBoxFakeRequest, apply_request_processors
 
-from .models import PathAnalysisQueue
+from .models import FiberCircuitPath, FiberStrandPathViaCable, PathAnalysisQueue
 from .path_analysis import analyze_devices, run_reconcile, try_analysis_lock
 from .path_queue import schedule_analysis
+
+logger = logging.getLogger(__name__)
 
 
 def analysis_user():
@@ -96,3 +99,32 @@ class PathAnalysisJob(JobRunner):
             stats = analyze_devices({device_id for _pk, device_id in rows})
             PathAnalysisQueue.objects.filter(pk__in=[pk for pk, _device_id in rows]).delete()
         self.logger.info("Analyzed %d queue rows in %.1fs: %s", len(rows), time.monotonic() - started, stats.summary())
+
+
+def seed_via_cables_after_migrate(sender, using=DEFAULT_DB_ALIAS, **kwargs):
+    """Enqueue one reconcile after a migrate that left assignments without a via-cable index.
+
+    The migration that adds the index only creates its table; path analysis
+    fills it. Until it has run, the patch cords and jumpers on assigned
+    routes are unprotected while the assignments look healthy, so the fill
+    is not left to the next scheduled reconcile. An assignment of any state
+    counts: an inactive one can be activated without a new analysis.
+
+    A failure to enqueue (no Redis during ``migrate``) is logged, never
+    raised: it must not fail the migration.
+    """
+    if using != DEFAULT_DB_ALIAS:
+        return
+    if FiberStrandPathViaCable._meta.db_table not in connection.introspection.table_names():
+        return  # migrated back to before the index existed
+    if not FiberCircuitPath.objects.exists() or FiberStrandPathViaCable.objects.exists():
+        return
+    try:
+        PathReconcileJob.enqueue()
+    except Exception:
+        logger.warning(
+            "Could not enqueue the fiber path reconcile that fills the via-cable index; patch cords and "
+            "splice jumpers on assigned routes stay unprotected until it runs. Run "
+            "'manage.py reconcile_fiber_paths' to fill it now.",
+            exc_info=True,
+        )

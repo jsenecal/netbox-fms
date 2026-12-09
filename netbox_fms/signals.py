@@ -106,18 +106,22 @@ def _portmapping_pre_save(sender, instance, **kwargs):
     _block_external_portmapping_change(instance)
 
 
-def _deletion_originates_from_device(origin):
-    """Return True when a deletion cascade started at a dcim.Device.
+def _deletion_origin_model(origin):
+    """The model a deletion cascade started at.
 
     ``origin`` is the model instance or queryset ``delete()`` was called on,
     passed along by Django with every cascaded pre_delete signal.
     """
-    from dcim.models import Device
     from django.db.models import QuerySet
 
-    if isinstance(origin, Device):
-        return True
-    return isinstance(origin, QuerySet) and origin.model is Device
+    return origin.model if isinstance(origin, QuerySet) else type(origin)
+
+
+def _deletion_originates_from_device(origin):
+    """Return True when a deletion cascade started at a dcim.Device."""
+    from dcim.models import Device
+
+    return issubclass(_deletion_origin_model(origin), Device)
 
 
 def _portmapping_pre_delete(sender, instance, origin=None, **kwargs):
@@ -131,10 +135,20 @@ def _portmapping_pre_delete(sender, instance, origin=None, **kwargs):
     """
     if _deletion_originates_from_device(origin):
         return
-    # The mapping cascades from its front port, and this receiver fires before the port's own: refuse
-    # on the assignment first so the caller learns which circuits hold the port.
-    _refuse_if_assigned("front_port", instance.front_port_id, f"front port {instance.front_port_id}")
+    # The mapping cascades from either of its ports, and this receiver fires before the port's own:
+    # refuse on the assignment first so the caller learns which circuits hold the port. A rear port
+    # has no guard of its own; deleting one behind a route port is refused here.
+    _refuse_if_assigned("front_port", instance.front_port_id, lambda: _mapping_delete_subject(instance, origin))
     _block_external_portmapping_change(instance)
+
+
+def _mapping_delete_subject(mapping, origin):
+    """Name the port a refused mapping delete started from: the rear port when that is being deleted."""
+    from dcim.models import RearPort
+
+    if issubclass(_deletion_origin_model(origin), RearPort):
+        return f"rear port {mapping.rear_port} on {mapping.rear_port.device}"
+    return f"front port {mapping.front_port} on {mapping.front_port.device}"
 
 
 def _invalidate_plans_for_cable(cable):
@@ -538,6 +552,8 @@ def _refuse_if_assigned(reference, pk, subject):
     """Raise ProtectedError when an active assignment runs over the referenced object.
 
     One indexed query; every active assignment counts regardless of user.
+    ``subject`` names the object in the message; pass a callable when
+    naming it costs queries, so only a refusal pays for them.
     """
     if _protection_bypass.get():
         return
@@ -545,6 +561,8 @@ def _refuse_if_assigned(reference, pk, subject):
 
     protecting = protecting_assignments(reference, [pk])
     if protecting.exists():
+        if callable(subject):
+            subject = subject()
         raise ProtectedError(
             f"Cannot delete {subject}: it carries active fiber circuit assignment(s).",
             set(protecting.select_related("circuit")),

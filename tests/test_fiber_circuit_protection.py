@@ -1,4 +1,6 @@
-from dcim.models import Cable, Device, PortMapping
+from unittest.mock import patch
+
+from dcim.models import Cable, Device, FrontPort, Interface, PortMapping, RearPort
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import ProtectedError
@@ -11,16 +13,26 @@ from netbox_fms.models import (
     FiberCircuit,
     FiberStrandPath,
     FiberStrandPathHop,
+    FiberStrandPathViaCable,
     SplicePlan,
     SplicePlanEntry,
 )
-from netbox_fms.services import create_closure_cable, protecting_assignments, protecting_circuits_by_front_port
+from netbox_fms.services import (
+    PlanNotApplicable,
+    apply_diff,
+    create_closure_cable,
+    protecting_assignments,
+    protecting_circuits_by_front_port,
+)
 from netbox_fms.signals import fms_protection_bypass
 from tests.conftest import (
+    analyzed_path,
     assign_strand_path,
+    connect_front_ports,
     make_authed_client,
     make_closure_pair,
     make_infra,
+    make_patched_route,
     make_provider_circuit,
     make_strand_path,
     make_tray_module,
@@ -181,3 +193,136 @@ class TestAssignmentProtection(TestCase):
         with fms_protection_bypass():
             self.plain.delete()
         assert not Cable.objects.filter(pk=self.plain.pk).exists()
+
+
+class TestViaCableProtection(TestCase):
+    """An assignment protects the patch cords and jumpers on its route and the ports behind them (#241).
+
+    The plant is the issue's: a strand, then a patch cord onto a far panel, then a plain trunk.
+    """
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.rig = make_patched_route("VIA")
+        iface = Interface.objects.create(device=cls.rig.dev_d, name="eth0", type="1000base-t")
+        cls.equipment_cord = Cable.objects.create(a_terminations=[cls.rig.d1], b_terminations=[iface])
+        cls.path = analyzed_path(cls.rig.strand)
+        cls.circuit = FiberCircuit.objects.create(name="VIA-C", strand_count=1, status=FiberCircuitStatusChoices.ACTIVE)
+        cls.assignment = assign_strand_path(cls.circuit, cls.path)
+
+    def refused(self, obj):
+        with transaction.atomic(), self.assertRaises(ProtectedError) as raised:
+            obj.delete()
+        return raised.exception
+
+    def off_hop_references(self):
+        """The objects of the route that no hop and no path end names."""
+        return (("front_port", self.rig.b1.pk), ("rear_port", self.rig.br.pk), ("cable", self.rig.patch.pk))
+
+    def test_the_patch_cord_and_the_far_panel_ports_resolve_to_the_assignment(self):
+        for reference, pk in self.off_hop_references():
+            assert list(protecting_assignments(reference, [pk])) == [self.assignment], reference
+        assert protecting_circuits_by_front_port([self.rig.b1.pk]) == {self.rig.b1.pk: self.circuit}
+
+    def test_deleting_the_patch_cord_or_the_far_panel_port_is_refused(self):
+        self.refused(self.rig.patch)
+        self.refused(self.rig.b1)
+        assert Cable.objects.filter(pk=self.rig.patch.pk).exists()
+        assert FrontPort.objects.filter(pk=self.rig.b1.pk).exists()
+
+    def test_deleting_the_rear_port_behind_a_route_port_is_refused_and_named(self):
+        """The mapping guard covers the rear port: its delete cascades into the mapping of a route port."""
+        for origin in (self.rig.br, RearPort.objects.filter(pk=self.rig.br.pk)):
+            error = self.refused(origin)
+            assert error.args[0].startswith(f"Cannot delete rear port {self.rig.br.name} on {self.rig.dev_b.name}:")
+            assert error.protected_objects == {self.assignment}
+
+    def test_a_refused_front_port_is_named_with_its_device(self):
+        error = self.refused(self.rig.b1)
+        assert error.args[0].startswith(f"Cannot delete front port {self.rig.b1.name} on {self.rig.dev_b.name}:")
+
+    def test_the_equipment_cord_on_a_terminated_end_deletes(self):
+        assert self.path.end_b_port_id == self.rig.d1.pk
+        self.equipment_cord.delete()
+        assert not Cable.objects.filter(pk=self.equipment_cord.pk).exists()
+
+    def test_an_inactive_assignment_protects_none_of_them(self):
+        self.assignment.active = False
+        self.assignment.save()
+        for reference, pk in self.off_hop_references():
+            assert not protecting_assignments(reference, [pk]).exists(), reference
+        self.rig.patch.delete()
+
+    def test_a_plan_splicing_over_the_patched_port_is_not_applicable(self):
+        """The cable in the way of an addition is checked like a removal: the patch cord is no splice of the closure."""
+        closure = self.rig.dev_a
+        tray = make_tray_module(closure, make_tray_type(closure.device_type.manufacturer, "VIA Tray"), "Bay 9")
+        spare = FrontPort.objects.create(device=closure, module=tray, name="VIA-spare", type="splice")
+        plan = SplicePlan.objects.create(closure=closure, name="VIA plan", status=SplicePlanStatusChoices.APPROVED)
+        SplicePlanEntry.objects.create(plan=plan, tray=tray, fiber_a=self.rig.a1, fiber_b=spare)
+        with self.assertRaises(PlanNotApplicable):
+            apply_diff(plan)
+        assert Cable.objects.filter(pk=self.rig.patch.pk).exists()
+
+    def test_bypass_deletes_the_via_cable_and_its_row(self):
+        with fms_protection_bypass():
+            self.rig.patch.delete()
+        assert not FiberStrandPathViaCable.objects.filter(path=self.path).exists()
+
+
+class TestSpliceJumperProtection(TestCase):
+    """The jumper between two strand landings in a closure is protected, and no plan apply removes it (#241)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        pair = make_closure_pair("VJ")
+        far = make_closure_pair("VJ2").dev_b
+        cls.closure = pair.dev_b
+        fct = FiberCableType.objects.create(
+            manufacturer=pair.mfr, model="VJ-1", strand_count=1, construction="tight_buffer"
+        )
+        fc_in, _ = create_closure_cable(device_a=pair.dev_a, device_b=cls.closure, fiber_cable_type=fct)
+        fc_out, _ = create_closure_cable(device_a=cls.closure, device_b=far, fiber_cable_type=fct)
+        cls.s_in, cls.s_out = fc_in.fiber_strands.get(), fc_out.fiber_strands.get()
+        cls.jumper = connect_front_ports(cls.s_in.front_port_b, cls.s_out.front_port_a)
+        cls.circuit = FiberCircuit.objects.create(name="VJ-C", strand_count=1, status=FiberCircuitStatusChoices.ACTIVE)
+        cls.assignment = assign_strand_path(cls.circuit, analyzed_path(cls.s_in))
+        # The plan holds no entry, so it asks for the removal of every live splice of the closure.
+        cls.plan = SplicePlan.objects.create(
+            closure=cls.closure, name="VJ empty plan", status=SplicePlanStatusChoices.APPROVED
+        )
+
+    def test_deleting_the_jumper_is_refused(self):
+        assert list(protecting_assignments("cable", [self.jumper.pk])) == [self.assignment]
+        with transaction.atomic(), self.assertRaises(ProtectedError):
+            self.jumper.delete()
+
+    def test_a_plan_that_drops_the_jumper_by_omission_is_not_applicable(self):
+        with self.assertRaises(PlanNotApplicable) as raised:
+            apply_diff(self.plan)
+        assert "VJ-C" in " ".join(raised.exception.messages)
+        assert Cable.objects.filter(pk=self.jumper.pk).exists()
+        self.plan.refresh_from_db()
+        assert self.plan.status == SplicePlanStatusChoices.APPROVED
+
+    def test_the_apply_action_answers_409(self):
+        client = make_authed_client("vj-apply")
+        resp = client.post(f"/api/plugins/fms/splice-plans/{self.plan.pk}/apply/", format="json")
+        assert resp.status_code == 409, resp.content
+        assert "VJ-C" in resp.json()["error"]
+        assert Cable.objects.filter(pk=self.jumper.pk).exists()
+
+    def test_the_apply_action_answers_409_when_a_delete_guard_refuses(self):
+        """The backstop behind the cable check: a guard refusing mid-apply is a conflict, not a server error."""
+        client = make_authed_client("vj-guard")
+        refusal = ProtectedError("Cannot delete cable 1: it carries active fiber circuit assignment(s).", set())
+        with patch("netbox_fms.api.views.apply_diff", side_effect=refusal):
+            resp = client.post(f"/api/plugins/fms/splice-plans/{self.plan.pk}/apply/", format="json")
+        assert resp.status_code == 409, resp.content
+        assert resp.json() == {"error": refusal.args[0]}
+
+    def test_the_jumper_of_an_inactive_assignment_is_removed_by_the_plan(self):
+        self.assignment.active = False
+        self.assignment.save()
+        assert apply_diff(self.plan) == {"added": 0, "removed": 1}
+        assert not Cable.objects.filter(pk=self.jumper.pk).exists()

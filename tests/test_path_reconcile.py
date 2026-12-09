@@ -13,18 +13,29 @@ from django.utils import timezone
 
 from netbox_fms import NetBoxFMSConfig
 from netbox_fms.choices import PathAnalysisReasonChoices
-from netbox_fms.jobs import PathReconcileJob
+from netbox_fms.jobs import PathReconcileJob, seed_via_cables_after_migrate
 from netbox_fms.models import (
     FiberCableType,
     FiberCircuit,
     FiberStrand,
     FiberStrandPath,
+    FiberStrandPathViaCable,
     PathAnalysisQueue,
     RouteChangeAuthorization,
 )
-from netbox_fms.path_analysis import ANALYSIS_LOCK_KEY, run_reconcile, try_analysis_lock
+from netbox_fms.path_analysis import (
+    ANALYSIS_LOCK_KEY,
+    run_reconcile,
+    try_analysis_lock,
+)
 from netbox_fms.services import create_closure_cable
-from tests.conftest import call_command_capture, make_closure_pair
+from tests.conftest import (
+    analyzed_path,
+    assign_strand_path,
+    call_command_capture,
+    make_closure_pair,
+    make_patched_route,
+)
 
 
 class TestRunReconcile(TestCase):
@@ -139,3 +150,53 @@ class TestAdvisoryLock(TestCase):
             release.set()
             holder.join(timeout=10)
         assert try_analysis_lock() is True
+
+
+class TestSeedViaCablesAfterMigrate(TestCase):
+    """After a migrate, one reconcile is enqueued when assignments exist and the via-cable index is empty (#241)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.rig = make_patched_route("SEED")
+        cls.path = analyzed_path(cls.rig.strand)
+
+    def migrated(self, using="default"):
+        with patch.object(PathReconcileJob, "enqueue") as enqueue:
+            seed_via_cables_after_migrate(sender=None, using=using)
+        return enqueue
+
+    def assign(self, **fields):
+        circuit = FiberCircuit.objects.create(name="SEED-C", strand_count=1)
+        return assign_strand_path(circuit, self.path, **fields)
+
+    def test_enqueues_once_for_any_assignment_over_an_empty_index(self):
+        self.assign(active=False)
+        FiberStrandPathViaCable.objects.all().delete()
+        self.migrated().assert_called_once_with()
+
+    def test_does_nothing_without_assignments(self):
+        FiberStrandPathViaCable.objects.all().delete()
+        self.migrated().assert_not_called()
+
+    def test_does_nothing_when_the_index_is_filled_or_on_another_database(self):
+        self.assign()
+        self.migrated().assert_not_called()
+        FiberStrandPathViaCable.objects.all().delete()
+        self.migrated(using="replica").assert_not_called()
+
+    def test_does_nothing_when_the_index_table_is_not_there(self):
+        self.assign()
+        FiberStrandPathViaCable.objects.all().delete()
+        with patch("netbox_fms.jobs.connection") as connection:
+            connection.introspection.table_names.return_value = []
+            self.migrated().assert_not_called()
+
+    def test_a_failed_enqueue_is_logged_and_does_not_fail_the_migrate(self):
+        self.assign()
+        FiberStrandPathViaCable.objects.all().delete()
+        with (
+            patch.object(PathReconcileJob, "enqueue", side_effect=ConnectionError("no redis")),
+            self.assertLogs("netbox_fms.jobs", level="WARNING") as logs,
+        ):
+            seed_via_cables_after_migrate(sender=None, using="default")
+        assert "reconcile_fiber_paths" in logs.output[0]
