@@ -1598,30 +1598,38 @@ class FiberFaultMapSegmentsView(LoginRequiredMixin, View):
         )
 
 
-@register_model_view(FiberFault, "confirm_location", path="confirm-location")
-class FiberFaultConfirmLocationView(LoginRequiredMixin, View):
-    """Confirm the estimated location of a fault."""
+class FaultLocationActionView(LoginRequiredMixin, View):
+    """Apply one location change to a fault from its page, then return there with the outcome."""
+
+    change = None  # staticmethod(fault) -> bool: whether the fault's location status allowed the change
+    success_message = None
+    refusal_message = None
 
     def post(self, request, pk):
         fault = fault_to_change(request.user, pk)
-        if confirm_estimate(fault):
-            messages.success(request, _("Confirmed the fault location."))
+        if self.change(fault):
+            messages.success(request, self.success_message)
         else:
-            messages.error(request, _("There is no estimated location to confirm."))
+            messages.error(request, self.refusal_message)
         return redirect(fault.get_absolute_url())
+
+
+@register_model_view(FiberFault, "confirm_location", path="confirm-location")
+class FiberFaultConfirmLocationView(FaultLocationActionView):
+    """Confirm the estimated location of a fault."""
+
+    change = staticmethod(confirm_estimate)
+    success_message = _("Confirmed the fault location.")
+    refusal_message = _("There is no estimated location to confirm.")
 
 
 @register_model_view(FiberFault, "reestimate", path="re-estimate")
-class FiberFaultReestimateView(LoginRequiredMixin, View):
+class FiberFaultReestimateView(FaultLocationActionView):
     """Estimate the location of a fault again from its evidence and the cable's current route."""
 
-    def post(self, request, pk):
-        fault = fault_to_change(request.user, pk)
-        if reestimate(fault):
-            messages.success(request, _("Re-estimated the fault location."))
-        else:
-            messages.error(request, _("A confirmed location is not re-estimated; clear it first."))
-        return redirect(fault.get_absolute_url())
+    change = staticmethod(reestimate)
+    success_message = _("Re-estimated the fault location.")
+    refusal_message = _("A confirmed location is not re-estimated; clear it first.")
 
 
 @register_model_view(FiberFault, "add", detail=False)
