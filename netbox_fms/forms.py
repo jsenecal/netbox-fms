@@ -1601,6 +1601,7 @@ class SpliceClosureCreateForm(forms.Form):
         initial=DeviceStatusChoices.STATUS_ACTIVE,
         label=_("Status"),
     )
+    tenant = DynamicModelChoiceField(queryset=Tenant.objects.all(), required=False, label=_("Tenant"))
     tray_module_type = forms.ModelChoiceField(
         queryset=ModuleType.objects.filter(tray_profile__tray_role=TrayRoleChoices.SPLICE_TRAY),
         label=_("Splice tray type"),
