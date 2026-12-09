@@ -39,25 +39,33 @@ FiberCable of this type is created, strand colors are assigned
 automatically following the selected standard. Pick the scheme that
 matches the manufacturer's market: `EIA/TIA-598` (default) for most
 international plant, `ABNT NBR 14771` for Brazilian plant,
-`DIN IEC 60304` (the DIN VDE 0888 fiber sequence) for German plant.
+`DIN IEC 60304` (the DIN VDE 0888 fiber sequence) for German plant,
+`France Telecom` (the French operator sequence, labelled "Silec / Sagem"
+by some tools) for French plant.
 
-| Position | EIA/TIA-598 | ABNT NBR 14771 | DIN IEC 60304 |
-|----------|-------------|----------------|---------------|
-| 1        | Blue        | Green          | Red           |
-| 2        | Orange      | Yellow         | Green         |
-| 3        | Green       | White          | Blue          |
-| 4        | Brown       | Blue           | Yellow        |
-| 5        | Slate       | Red            | White         |
-| 6        | White       | Violet         | Grey          |
-| 7        | Red         | Brown          | Brown         |
-| 8        | Black       | Rose           | Violet        |
-| 9        | Yellow      | Black          | Turquoise     |
-| 10       | Violet      | Gray           | Black         |
-| 11       | Rose        | Orange         | Orange        |
-| 12       | Aqua        | Aqua           | Pink          |
+| Position | EIA/TIA-598 | ABNT NBR 14771 | DIN IEC 60304 | France Telecom |
+|----------|-------------|----------------|---------------|----------------|
+| 1        | Blue        | Green          | Red           | Red            |
+| 2        | Orange      | Yellow         | Green         | Blue           |
+| 3        | Green       | White          | Blue          | Green          |
+| 4        | Brown       | Blue           | Yellow        | Yellow         |
+| 5        | Slate       | Red            | White         | Violet         |
+| 6        | White       | Violet         | Grey          | White          |
+| 7        | Red         | Brown          | Brown         | Orange         |
+| 8        | Black       | Rose           | Violet        | Grey           |
+| 9        | Yellow      | Black          | Turquoise     | Brown          |
+| 10       | Violet      | Gray           | Black         | Black          |
+| 11       | Rose        | Orange         | Orange        | Turquoise      |
+| 12       | Aqua        | Aqua           | Pink          | Pink           |
 
 Positions beyond 12 cycle through the palette again (position 13 repeats
 position 1); use strand markers to distinguish repeats.
+
+The schemes describe fiber strands. French micromodules follow the same
+sequence except at position 10, where pale green replaces black so a
+module is not mistaken for the black fiber. Tube colors are chosen by
+hand, so for the tenth tube of a French cable pick **Light Green** from
+the **Other** group of the color picker.
 
 The scheme is read **at instantiation time only**. Changing it on a cable
 type does not recolor strands of existing FiberCables -- the same

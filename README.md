@@ -18,7 +18,7 @@ Define fiber cable construction as reusable blueprints, auto-instantiate compone
 
 - **Cable type blueprints with auto-instantiation** -- Define fiber cable construction once as a FiberCableType, then create instances that automatically populate buffer tubes, ribbons, strands, and cable elements following NetBox's Device/DeviceType pattern.
 - **Four construction cases** -- Loose tube, ribbon-in-tube, central-core ribbon, and tight buffer cable designs with full template-driven instantiation.
-- **EIA/TIA-598, ABNT NBR 14771, and DIN IEC 60304 color schemes** -- Each FiberCableType selects the strand color standard applied when instances are created; tube and ribbon template color pickers follow the selected standard.
+- **EIA/TIA-598, ABNT NBR 14771, DIN IEC 60304, and France Telecom color schemes** -- Each FiberCableType selects the strand color standard applied when instances are created; tube and ribbon template color pickers follow the selected standard.
 - **Fiber path analysis** -- Every fiber path is derived from the plant by a background analysis (networkx loader and walker), stored once with its end classification, completeness and route key, and kept current by a change queue and a nightly reconcile. Odd shapes are quarantined as anomalies, not guessed at.
 - **Circuit assignment** -- Circuits assign analyzed paths through one picker (wizard, "Assign fibers" action, `assign` API) that groups paths by route and ranks them by tube contiguity. A path that changes under a circuit marks it broken until the route is acknowledged or an approved change authorized it, shows which hops changed on the circuit page, and raises a banner on the cables, strands and devices of its route; every object on an assigned path is deletion-protected.
 - **Per-wavelength loss budgeting** -- Attach manufacturer max-attenuation specs (dB/km) to each FiberCableType at any wavelength. `FiberCircuitPath.calculated_loss_db` sums per-wavelength losses over the strands of the assigned path from spec values and each cable's `glass_length`.
@@ -52,11 +52,12 @@ PLUGINS = [
 ]
 ```
 
-Run migrations and restart NetBox:
+Run migrations, collect static files and restart NetBox:
 
 ```bash
 cd /opt/netbox/netbox
 python manage.py migrate
+python manage.py collectstatic --no-input
 sudo systemctl restart netbox netbox-rq
 ```
 

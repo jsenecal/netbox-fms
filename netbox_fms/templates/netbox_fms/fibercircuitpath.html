@@ -125,6 +125,6 @@
 
 {% block javascript %}
 {{ block.super }}
-<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<script src="{% static 'netbox_fms/vendor/d3/d3.min.js' %}"></script>
 <script src="{% static 'netbox_fms/dist/trace-view.min.js' %}"></script>
 {% endblock %}
