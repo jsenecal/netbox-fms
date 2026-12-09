@@ -1,8 +1,8 @@
-"""Tests for splitting a fiber cable at a closure (netbox_fms.repair)."""
+"""The plant primitives that cut a fiber cable at a closure, and the repair permission gate (netbox_fms.repair)."""
 
 from decimal import Decimal
 
-from dcim.models import CableTermination, RearPort
+from dcim.models import CableTermination, FrontPort, RearPort
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404
 from django.test import TestCase
@@ -14,7 +14,8 @@ from netbox_fms.models import (
     FiberStrand,
     TubeAssignment,
 )
-from netbox_fms.repair import check_split, fiber_cable_to_repair, split_cable
+from netbox_fms.repair import check_split, fiber_cable_to_repair, reterminate_end, split_cable
+from netbox_fms.repair_place import Cut
 from tests.conftest import (
     REPAIR_GRANTS,
     connect_front_ports,
@@ -82,10 +83,15 @@ class SplitCableTests(TestCase):
         assert strand_7.front_port_b_id == self.y_ports[7]
 
     def test_moves_y_gland_and_tube_assignment(self):
+        ClosureCableEntry.objects.filter(closure=self.y).update(entrance_label="G4", notes="north wall")
+        tray_ports = set(FrontPort.objects.filter(module=self.assignment.tray).values_list("pk", flat=True))
         new_fc = self.split()
-        assert ClosureCableEntry.objects.get(closure=self.y).fiber_cable == new_fc
+        entry = ClosureCableEntry.objects.get(closure=self.y)
+        assert (entry.fiber_cable, entry.entrance_label, entry.notes) == (new_fc, "G4", "north wall")
         self.assignment.refresh_from_db()
         assert self.assignment.buffer_tube == new_fc.buffer_tubes.get(position=2)
+        assert tray_ports == {self.y_ports[p] for p in range(7, 13)}
+        assert set(FrontPort.objects.filter(module=self.assignment.tray).values_list("pk", flat=True)) == tray_ports
         assert set(ClosureCableEntry.objects.filter(closure=self.closure).values_list("fiber_cable", flat=True)) == {
             self.fc.pk,
             new_fc.pk,
@@ -98,6 +104,35 @@ class SplitCableTests(TestCase):
         assert (new_fc.cable.type, new_fc.cable.label) == ("smf-os2", "SPLT")
         assert (self.fc.start_mark, self.fc.end_mark) == (Decimal(100), None)
         assert (new_fc.start_mark, new_fc.end_mark) == (None, Decimal(900))
+
+    def test_cut_positions_give_the_pieces_their_marks_and_lengths(self):
+        new_fc = self.split(
+            cut=Cut(mark=Decimal(300), distance_m=Decimal(200)), resume=Cut(mark=Decimal(330), distance_m=Decimal(230))
+        )
+        assert (self.fc.start_mark, self.fc.end_mark, self.fc.cable.length) == (100, 300, 200)
+        assert (new_fc.start_mark, new_fc.end_mark, new_fc.cable.length) == (330, 900, 570)
+        assert (self.fc.cable.length_unit, new_fc.cable.length_unit) == ("m", "m")
+
+    def test_port_names_are_write_once(self):
+        """Adopted ports keep the names they were created with; the new piece's own ports are named for it."""
+        y_names = dict(FrontPort.objects.filter(device=self.y).values_list("pk", "name"))
+        new_fc = self.split()
+        assert dict(FrontPort.objects.filter(device=self.y).values_list("pk", "name")) == y_names
+        old_at_closure = set(self.fc.fiber_strands.values_list("front_port_b__name", flat=True))
+        new_at_closure = set(new_fc.fiber_strands.values_list("front_port_a__name", flat=True))
+        assert all(str(self.fc.cable.pk) in name for name in old_at_closure)
+        assert all(str(new_fc.cable.pk) in name for name in new_at_closure)
+        assert not old_at_closure & new_at_closure
+
+    def test_reterminate_end_a_frees_the_a_end_ports(self):
+        x_rear_ports = _end_rear_ports(self.fc.cable, "A")
+        freed = reterminate_end(self.fc, "A", self.closure)
+        assert (freed.device, set(freed.rear_ports), freed.front_port_ids) == (self.x, x_rear_ports, self.x_ports)
+        assert {rp.device for rp in _end_rear_ports(self.fc.cable, "A")} == {self.closure}
+        assert _end_rear_ports(self.fc.cable, "B") == self.y_rear_ports
+        for strand in self.fc.fiber_strands.select_related("front_port_a"):
+            assert strand.front_port_a.device == self.closure
+            assert strand.front_port_b_id == self.y_ports[strand.position]
 
     def test_faults_stay_on_old_record(self):
         fault = FiberFault.objects.create(fiber_cable=self.fc)

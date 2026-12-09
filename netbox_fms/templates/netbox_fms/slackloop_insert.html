@@ -12,10 +12,14 @@
             <h5 class="card-header">{% trans "Insert into Splice Closure" %}</h5>
             <div class="card-body">
                 <p>
-                    This will split cable <strong>{{ object.fiber_cable }}</strong> at the slack loop location
-                    and connect both halves through the selected closure device.
+                    This will split cable <strong>{{ object.fiber_cable }}</strong> at the slack loop
+                    and splice both halves straight through in the selected closure. The splices are live
+                    at once, and an archived splice plan records them.
+                </p>
+                <p>
                     The original cable continues as the A-side half, keeping its record and history;
-                    a new cable is created for the B side.
+                    a new cable is created for the B side. Slack loops, open faults and route segments
+                    follow the half they lie on. The slack loop itself is consumed.
                 </p>
                 <form method="post">
                     {% csrf_token %}

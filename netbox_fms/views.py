@@ -1683,6 +1683,8 @@ class FiberFaultBulkDeleteView(generic.BulkDeleteView):
 class SlackLoopInsertView(LoginRequiredMixin, View):
     """Insert a slack loop into a splice closure by splitting the cable."""
 
+    template_name = "netbox_fms/slackloop_insert.html"
+
     @staticmethod
     def slack_loop_to_insert(user, pk):
         """The slack loop, if the user may see it (404), repair its cable and delete it, as insertion does (403)."""
@@ -1695,27 +1697,36 @@ class SlackLoopInsertView(LoginRequiredMixin, View):
     def get(self, request, pk):
         """Render the slack loop insertion form."""
         slack_loop = self.slack_loop_to_insert(request.user, pk)
-        form = InsertSlackLoopForm(user=request.user)
-        return render(request, "netbox_fms/slackloop_insert.html", {"object": slack_loop, "form": form})
+        form = InsertSlackLoopForm(user=request.user, slack_loop=slack_loop)
+        return render(request, self.template_name, {"object": slack_loop, "form": form})
 
     def post(self, request, pk):
-        """Process the slack loop insertion, splitting the cable at the closure."""
+        """Run the insertion; on a refused precondition show its messages and leave the plant unchanged."""
         slack_loop = self.slack_loop_to_insert(request.user, pk)
-        form = InsertSlackLoopForm(request.POST, user=request.user)
+        form = InsertSlackLoopForm(request.POST, user=request.user, slack_loop=slack_loop)
         if form.is_valid():
+            closure = form.cleaned_data["closure"]
             try:
-                cable_a, cable_b, fc_a, fc_b, plan = insert_slack_loop_into_closure(
-                    slack_loop=slack_loop,
-                    closure=form.cleaned_data["closure"],
-                    a_side_rear_ports=list(form.cleaned_data["a_side_rear_ports"]),
-                    b_side_rear_ports=list(form.cleaned_data["b_side_rear_ports"]),
-                    express_strand_positions=form.cleaned_data["express_strand_positions"],
+                result = insert_slack_loop_into_closure(
+                    slack_loop,
+                    closure,
+                    list(form.cleaned_data["a_side_rear_ports"]),
+                    list(form.cleaned_data["b_side_rear_ports"]),
+                    form.cleaned_data["express_strand_positions"],
+                    route_choice=form.cleaned_data.get("route_split", ""),
                 )
-                messages.success(request, f"Slack loop inserted into {form.cleaned_data['closure']}.")
-                return redirect(plan.get_absolute_url())
-            except Exception as e:
-                messages.error(request, f"Failed to insert slack loop: {e}")
-        return render(request, "netbox_fms/slackloop_insert.html", {"object": slack_loop, "form": form})
+            except ValidationError as exc:
+                for message in exc.messages:
+                    form.add_error(None, message)
+            else:
+                messages.success(request, f"Slack loop inserted into {closure}; the splices are live.")
+                if result.unrecorded:
+                    messages.warning(
+                        request,
+                        f"{result.unrecorded} splices are on ports outside any tray and are not in the archived plan.",
+                    )
+                return redirect(result.plan.get_absolute_url())
+        return render(request, self.template_name, {"object": slack_loop, "form": form})
 
 
 # ---------------------------------------------------------------------------

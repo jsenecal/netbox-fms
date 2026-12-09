@@ -1,233 +1,258 @@
-"""Tests for the Insert into Splice Closure workflow (slack loop insertion)."""
+"""Inserting a slack loop into a splice closure: the cut, its live splices and what follows the halves (#221)."""
 
 from decimal import Decimal
 
-import pytest
-from dcim.models import (
-    Cable,
-    Device,
-    DeviceRole,
-    DeviceType,
-    FrontPort,
-    Manufacturer,
-    Module,
-    ModuleBay,
-    ModuleType,
-    PortMapping,
-    RearPort,
-    Site,
-)
+from dcim.models import Cable, CablePath, CableTermination, FrontPort, Interface, RearPort, Site
+from dcim.utils import object_to_path_node
+from django.contrib.contenttypes.models import ContentType
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
+from netbox_fms.choices import FiberCircuitStatusChoices, FiberFaultLocatedAtStatusChoices, SplicePlanStatusChoices
 from netbox_fms.forms import InsertSlackLoopForm
 from netbox_fms.models import (
     ClosureCableEntry,
     FiberCable,
-    FiberCableType,
+    FiberCircuit,
+    FiberFault,
+    PathAnalysisQueue,
+    RouteChangeAuthorization,
     SlackLoop,
+    SplicePlan,
     SplicePlanEntry,
 )
-from tests.conftest import REPAIR_GRANTS, land_strands, make_x_to_y_cable, ui_client_with
+from netbox_fms.repair import insert_slack_loop_into_closure
+from netbox_fms.repair_place import NOTE_DISTANCE_LOST, Cut, move_fault
+from tests.conftest import (
+    REPAIR_GRANTS,
+    assign_strand_path,
+    create_fault_with_location,
+    make_closure,
+    make_mapped_rear_ports,
+    make_strand_path,
+    make_tray_module,
+    make_tray_type,
+    make_x_to_y_cable,
+    ui_client_with,
+)
 
 
-@pytest.mark.django_db
-class TestInsertSlackLoopIntoClosure:
-    """Test insert_slack_loop_into_closure service function."""
+class InsertionWorld:
+    """An X-to-Y cable (marks 100-900, 800 m) with a slack loop at 300-330 and a closure to cut it into."""
 
-    @pytest.fixture(autouse=True)
-    def setup_infrastructure(self):
-        """Create shared infrastructure: sites, devices, closure with ports."""
-        self.site_a = Site.objects.create(name="INS-Site-A", slug="ins-site-a")
-        self.site_b = Site.objects.create(name="INS-Site-B", slug="ins-site-b")
-        self.site_mid = Site.objects.create(name="INS-Site-Mid", slug="ins-site-mid")
+    PREFIX = None
 
-        mfr = Manufacturer.objects.create(name="INS-Mfr", slug="ins-mfr")
+    @classmethod
+    def setUpTestData(cls):
+        cls.pair = make_x_to_y_cable(cls, cls.PREFIX)
+        cls.closure = make_closure(f"{cls.PREFIX}C").closure
+        cls.site = Site.objects.create(name=f"{cls.PREFIX}-Loop-Site", slug=f"{cls.PREFIX.lower()}-loop-site")
+        cls.loop = SlackLoop.objects.create(fiber_cable=cls.fc, site=cls.site, start_mark=300, end_mark=330)
 
-        # Device types
-        dt_endpoint = DeviceType.objects.create(manufacturer=mfr, model="INS-Endpoint", slug="ins-endpoint")
-        dt_closure = DeviceType.objects.create(manufacturer=mfr, model="INS-Closure", slug="ins-closure")
-        role = DeviceRole.objects.create(name="INS-Role", slug="ins-role")
+    @classmethod
+    def add_tray_ports(cls):
+        """Closure rear ports for both halves, their front ports on one splice tray."""
+        cls.a_rps, _ = make_mapped_rear_ports(cls.closure, ["SA1", "SA2"], "{rp}-{i}", positions=6)
+        cls.b_rps, _ = make_mapped_rear_ports(cls.closure, ["SB1", "SB2"], "{rp}-{i}", positions=6)
+        cls.tray = make_tray_module(cls.closure, make_tray_type(cls.pair.mfr, f"{cls.PREFIX} Tray"), "Bay 1")
+        FrontPort.objects.filter(device=cls.closure).update(module=cls.tray)
 
-        # Endpoint devices with RearPorts
-        self.dev_a = Device.objects.create(name="INS-Dev-A", site=self.site_a, device_type=dt_endpoint, role=role)
-        self.dev_b = Device.objects.create(name="INS-Dev-B", site=self.site_b, device_type=dt_endpoint, role=role)
+    def insert(self, **kwargs):
+        result = insert_slack_loop_into_closure(self.loop, self.closure, self.a_rps, self.b_rps, **kwargs)
+        self.fc.refresh_from_db()
+        self.fc.cable.refresh_from_db()
+        return result
 
-        self.rp_a = RearPort.objects.create(device=self.dev_a, name="INS-RP-A", type="lc", positions=1)
-        self.rp_b = RearPort.objects.create(device=self.dev_b, name="INS-RP-B", type="lc", positions=1)
-        self.fp_a = FrontPort.objects.create(device=self.dev_a, name="INS-FP-A", type="lc")
-        self.fp_b = FrontPort.objects.create(device=self.dev_b, name="INS-FP-B", type="lc")
 
-        # Closure device with RearPorts, FrontPorts, PortMappings, Module (tray)
-        self.closure = Device.objects.create(
-            name="INS-Closure-1", site=self.site_mid, device_type=dt_closure, role=role
+class TestInsertSlackLoop(InsertionWorld, TestCase):
+    PREFIX = "SLI"
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.add_tray_ports()
+
+    def test_the_loop_is_the_cut_and_the_original_is_the_a_half(self):
+        cable_pk, y_rear_ports = self.fc.cable_id, set(self.fc.cable.b_terminations)
+        result = self.insert()
+        tail = result.fiber_cable_b
+        assert (result.fiber_cable_a.pk, self.fc.cable_id) == (self.fc.pk, cable_pk)
+        assert set(self.fc.cable.b_terminations) == set(self.a_rps)
+        assert (set(tail.cable.a_terminations), set(tail.cable.b_terminations)) == (set(self.b_rps), y_rear_ports)
+        assert (self.fc.start_mark, self.fc.end_mark, self.fc.cable.length) == (100, 300, 200)
+        assert (tail.start_mark, tail.end_mark, tail.cable.length) == (330, 900, 570)
+        assert not SlackLoop.objects.filter(pk=self.loop.pk).exists()
+        assert set(ClosureCableEntry.objects.filter(closure=self.closure).values_list("fiber_cable", flat=True)) == {
+            self.fc.pk,
+            tail.pk,
+        }
+
+    def test_splices_are_live_and_netbox_traces_through_them(self):
+        ends = []
+        for device, field in ((self.x, "front_port_a"), (self.y, "front_port_b")):
+            interface = Interface.objects.create(device=device, name="SLI-xe0", type="10gbase-x-sfpp")
+            Cable(
+                a_terminations=[interface], b_terminations=[getattr(self.fc.fiber_strands.get(position=1), field)]
+            ).save()
+            ends.append(interface)
+        self.insert()
+        ends[0].refresh_from_db()
+        path = CablePath.objects.get(pk=ends[0]._path_id)
+        assert path.is_complete
+        assert path.destinations == [ends[1]]
+        closure_ports = FrontPort.objects.filter(device=self.closure)
+        assert sum(object_to_path_node(port) in path._nodes for port in closure_ports) == 2
+        assert closure_ports.filter(cable__isnull=False).count() == 24
+
+    def test_a_new_archived_plan_records_the_joints_and_flags_express(self):
+        earlier = SplicePlan.objects.create(
+            closure=self.closure, name="Earlier work", status=SplicePlanStatusChoices.ARCHIVED
         )
+        result = self.insert(express_strand_positions={7})
+        assert result.plan != earlier
+        assert (result.plan.status, result.unrecorded) == (SplicePlanStatusChoices.ARCHIVED, 0)
+        left = dict(result.fiber_cable_a.fiber_strands.values_list("position", "front_port_b"))
+        right = dict(result.fiber_cable_b.fiber_strands.values_list("position", "front_port_a"))
+        entries = SplicePlanEntry.objects.filter(plan=result.plan)
+        assert {(e.fiber_a_id, e.fiber_b_id) for e in entries} == {(left[p], right[p]) for p in range(1, 13)}
+        assert [e.fiber_a_id for e in entries if e.is_express] == [left[7]]
+        assert {e.tray_id for e in entries} == {self.tray.pk}
+        assert not earlier.entries.exists()
 
-        # Module (tray) on closure
-        mt = ModuleType.objects.create(manufacturer=mfr, model="INS-Tray")
-        mb = ModuleBay.objects.create(device=self.closure, name="INS-Bay-1")
-        self.tray = Module.objects.create(device=self.closure, module_bay=mb, module_type=mt)
+    def test_every_refusal_arrives_at_once_and_nothing_is_written(self):
+        SplicePlan.objects.create(closure=self.closure, name="In progress")
+        SlackLoop.objects.filter(pk=self.loop.pk).update(end_mark=950)
+        self.loop.refresh_from_db()
+        cables = Cable.objects.count()
+        with self.assertRaises(ValidationError) as ctx:
+            self.insert()
+        messages = " ".join(ctx.exception.messages)
+        assert "active splice plan" in messages
+        assert "outside the cable's marks" in messages
+        assert Cable.objects.count() == cables
+        assert SlackLoop.objects.filter(pk=self.loop.pk).exists()
 
-        # A-side rear port + front port on closure
-        self.closure_rp_a = RearPort.objects.create(
-            device=self.closure, name="INS-Closure-RP-A", type="lc", positions=1
+    def test_other_loops_follow_the_half_they_lie_on(self):
+        before = SlackLoop.objects.create(fiber_cable=self.fc, site=self.site, start_mark=150, end_mark=160)
+        after = SlackLoop.objects.create(fiber_cable=self.fc, site=self.site, start_mark=500, end_mark=520)
+        tail = self.insert().fiber_cable_b
+        before.refresh_from_db()
+        after.refresh_from_db()
+        assert before.fiber_cable == self.fc
+        assert (after.fiber_cable, after.start_mark, after.end_mark) == (tail, 500, 520)
+
+    def test_open_faults_follow_the_half_they_lie_on(self):
+        strands = self.fc.fiber_strands.filter(position__in=(2, 7))
+        near = create_fault_with_location(fiber_cable=self.fc, distance_from_a=Decimal(100))
+        # An OTDR-estimated fault 430 m out, on two strands: 200 m into the B half.
+        far = create_fault_with_location(
+            fiber_cable=self.fc,
+            otdr_origin=self.x,
+            otdr_distance=Decimal(430),
+            otdr_strand=strands[0],
+            distance_from_a=Decimal(430),
+            located_at_status=FiberFaultLocatedAtStatusChoices.ESTIMATED,
         )
-        self.closure_fp_a = FrontPort.objects.create(
-            device=self.closure, module=self.tray, name="INS-Closure-FP-A", type="lc"
-        )
-        PortMapping.objects.create(
-            device=self.closure,
-            front_port=self.closure_fp_a,
-            rear_port=self.closure_rp_a,
-            front_port_position=1,
-            rear_port_position=1,
-        )
+        far.strands.set(strands)
+        at_y = create_fault_with_location(fiber_cable=self.fc, located_at=self.y)
+        unlocated = FiberFault.objects.create(fiber_cable=self.fc)
+        resolved = create_fault_with_location(fiber_cable=self.fc, distance_from_a=Decimal(600), status="resolved")
 
-        # B-side rear port + front port on closure
-        self.closure_rp_b = RearPort.objects.create(
-            device=self.closure, name="INS-Closure-RP-B", type="lc", positions=1
-        )
-        self.closure_fp_b = FrontPort.objects.create(
-            device=self.closure, module=self.tray, name="INS-Closure-FP-B", type="lc"
-        )
-        PortMapping.objects.create(
-            device=self.closure,
-            front_port=self.closure_fp_b,
-            rear_port=self.closure_rp_b,
-            front_port_position=1,
-            rear_port_position=1,
-        )
+        tail = self.insert().fiber_cable_b
 
-        # FiberCableType (1-strand tight_buffer)
-        self.fct = FiberCableType.objects.create(
-            manufacturer=mfr,
-            model="INS-FCT",
-            construction="tight_buffer",
-            strand_count=1,
-            mark_unit="m",
-        )
+        on_cable = dict(FiberFault.objects.values_list("pk", "fiber_cable"))
+        assert [on_cable[f.pk] for f in (near, unlocated, resolved)] == [self.fc.pk] * 3
+        assert [on_cable[f.pk] for f in (far, at_y)] == [tail.pk] * 2
+        far.refresh_from_db()
+        # Re-based, and not re-estimated: the OTDR evidence is untouched and still names the shot strand.
+        assert (far.distance_from_a, far.located_at_status) == (200, FiberFaultLocatedAtStatusChoices.ESTIMATED)
+        assert (far.otdr_strand, far.otdr_distance, far.otdr_origin) == (strands[0], 430, self.x)
+        assert set(far.strands.all()) == set(tail.fiber_strands.filter(position__in=(2, 7)))
 
-    def _make_cable_and_loop(self):
-        """Create a fresh Cable, FiberCable, and SlackLoop for each test."""
-        cable = Cable(
-            a_terminations=[self.rp_a],
-            b_terminations=[self.rp_b],
-            type="smf-os2",
-            status="connected",
-        )
-        cable.save()
+        # A distance that cannot be re-based (the cut is known by its mark only) is dropped with a note.
+        move_fault(near, tail, Cut(mark=Decimal(330)))
+        near.refresh_from_db()
+        assert (near.fiber_cable, near.distance_from_a, near.estimate_note) == (tail, None, NOTE_DISTANCE_LOST)
 
-        fc = FiberCable.objects.create(cable=cable, fiber_cable_type=self.fct)
-        # split_cable adopts the far end's ports, so the strands must be linked at both ends.
-        land_strands(fc, [self.fp_a], rear_port=self.rp_a, fk="front_port_a")
-        land_strands(fc, [self.fp_b], rear_port=self.rp_b, fk="front_port_b")
-        sl = SlackLoop.objects.create(
-            fiber_cable=fc,
-            site=self.site_mid,
-            start_mark=Decimal("100.00"),
-            end_mark=Decimal("120.00"),
-        )
-        return cable, fc, sl
-
-    def _do_insert(self, sl, express=None):
-        """Call the service function with standard parameters."""
-        from netbox_fms.repair import insert_slack_loop_into_closure
-
-        return insert_slack_loop_into_closure(
-            slack_loop=sl,
-            closure=self.closure,
-            a_side_rear_ports=[self.closure_rp_a],
-            b_side_rear_ports=[self.closure_rp_b],
-            express_strand_positions=express or set(),
-        )
-
-    def test_insert_keeps_original_as_a_half(self):
-        old_cable, fc, sl = self._make_cable_and_loop()
-        old_cable_pk, old_fc_pk = old_cable.pk, fc.pk
-
-        cable_a, cable_b, fc_a, fc_b, plan = self._do_insert(sl)
-
-        assert cable_a.pk == old_cable_pk
-        assert fc_a.pk == old_fc_pk
-        assert cable_b.pk != old_cable_pk
-        assert fc_b.cable == cable_b
-        assert fc_b.fiber_cable_type == self.fct
-        assert set(cable_a.b_terminations) == {self.closure_rp_a}
-        assert set(cable_b.a_terminations) == {self.closure_rp_b}
-        assert set(cable_b.b_terminations) == {self.rp_b}
-
-    def test_insert_keeps_faults(self):
-        from netbox_fms.models import FiberFault
-
-        old_cable, fc, sl = self._make_cable_and_loop()
-        fault = FiberFault.objects.create(fiber_cable=fc)
-
-        self._do_insert(sl)
-
-        assert FiberFault.objects.filter(pk=fault.pk, fiber_cable=fc).exists()
-
-    def test_insert_creates_splice_plan_entries(self):
-        old_cable, fc, sl = self._make_cable_and_loop()
-
-        cable_a, cable_b, fc_a, fc_b, plan = self._do_insert(sl)
-
-        assert plan.closure == self.closure
-        entries = SplicePlanEntry.objects.filter(plan=plan)
-        assert entries.count() == 1
-        entry = entries.first()
-        assert entry.fiber_a == self.closure_fp_a
-        assert entry.fiber_b == self.closure_fp_b
-
-    def test_insert_express_strands(self):
-        old_cable, fc, sl = self._make_cable_and_loop()
-
-        cable_a, cable_b, fc_a, fc_b, plan = self._do_insert(sl, express={1})
-
-        entries = SplicePlanEntry.objects.filter(plan=plan)
-        assert entries.count() == 1
-        entry = entries.first()
-        assert entry.is_express is True
-
-    def test_insert_creates_closure_cable_entries(self):
-        old_cable, fc, sl = self._make_cable_and_loop()
-
-        cable_a, cable_b, fc_a, fc_b, plan = self._do_insert(sl)
-
-        cce = ClosureCableEntry.objects.filter(closure=self.closure)
-        assert cce.count() == 2
-        fc_ids = set(cce.values_list("fiber_cable_id", flat=True))
-        assert fc_ids == {fc_a.pk, fc_b.pk}
-
-    def test_insert_deletes_slack_loop(self):
-        old_cable, fc, sl = self._make_cable_and_loop()
-        sl_pk = sl.pk
-
-        self._do_insert(sl)
-
-        assert not SlackLoop.objects.filter(pk=sl_pk).exists()
-
-    def test_insertion_authorizes_riding_circuits_instead_of_being_blocked(self):
-        """Circuits assigned over the cut cable are authorized, not refused.
-
-        The authorization is effective only when the assigned path also
-        crosses other cables; a path made of the cut cable alone becomes
-        path_lost and needs acknowledging.
-        """
-        from django.contrib.contenttypes.models import ContentType
-
-        from netbox_fms.choices import FiberCircuitStatusChoices
-        from netbox_fms.models import FiberCircuit, RouteChangeAuthorization, SplicePlan
-        from tests.conftest import assign_strand_path, make_strand_path
-
-        cable, fc, sl = self._make_cable_and_loop()
-        circuit = FiberCircuit.objects.create(name="INS-C", strand_count=1, status=FiberCircuitStatusChoices.ACTIVE)
-        assign_strand_path(circuit, make_strand_path(fc.fiber_strands.get()))
-
-        _cable_a, _cable_b, _fc_a, _fc_b, plan = self._do_insert(sl)
-
+    def test_riding_circuits_are_authorized_by_the_plan(self):
+        circuit = FiberCircuit.objects.create(name="SLI-C", strand_count=1, status=FiberCircuitStatusChoices.ACTIVE)
+        assign_strand_path(circuit, make_strand_path(self.fc.fiber_strands.get(position=1)))
+        plan = self.insert().plan
         authorization = RouteChangeAuthorization.objects.get(circuit=circuit)
         assert authorization.source_type == ContentType.objects.get_for_model(SplicePlan)
         assert authorization.source_id == plan.pk
+
+    def test_the_whole_insertion_queues_each_device_once(self):
+        """#226: thousands of saves, one queue row per device, all with the repair reason."""
+        with self.captureOnCommitCallbacks(execute=True):
+            self.insert()
+        rows = sorted(PathAnalysisQueue.objects.values_list("device_id", "reason"))
+        assert rows == sorted((device.pk, "repair") for device in (self.x, self.closure, self.y))
+
+
+class TestInsertSlackLoopProvisioned(InsertionWorld, TestCase):
+    """Without given rear ports the closure gets fresh splice ports for both halves."""
+
+    PREFIX = "SLP"
+
+    def insert(self):
+        return insert_slack_loop_into_closure(self.loop, self.closure)
+
+    def test_fresh_ports_are_routed_to_trays_so_the_plan_can_record_them(self):
+        tray = make_tray_module(self.closure, make_tray_type(self.pair.mfr, "SLP Tray"), "Bay 1")
+        result = self.insert()
+        assert result.unrecorded == 0
+        assert set(result.plan.entries.values_list("tray", flat=True)) == {tray.pk}
+        assert result.plan.entries.count() == 12
+
+    def test_splices_outside_any_tray_are_live_but_counted_as_unrecorded(self):
+        result = self.insert()
+        assert (result.unrecorded, result.plan.entries.count()) == (12, 0)
+        spliced = CableTermination.objects.filter(_device=self.closure, termination_type__model="frontport")
+        assert spliced.count() == 24
+
+
+class TestSlackLoopInsertView(InsertionWorld, TestCase):
+    PREFIX = "SLV"
+
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
+        cls.add_tray_ports()
+        cls.url = reverse("plugins:netbox_fms:slackloop_insert", kwargs={"pk": cls.loop.pk})
+        cls.data = {
+            "closure": cls.closure.pk,
+            "a_side_rear_ports": [rp.pk for rp in cls.a_rps],
+            "b_side_rear_ports": [rp.pk for rp in cls.b_rps],
+            "express_strand_positions": "7",
+        }
+
+    def client_for(self, username):
+        from dcim.models import Device
+
+        grants = [
+            *REPAIR_GRANTS,
+            (RearPort, ["view"], None),
+            (SlackLoop, ["view", "delete"], None),
+            (Device, ["view", "change"], None),
+            (SplicePlan, ["view"], None),
+        ]
+        return ui_client_with(username, grants)
+
+    def test_post_inserts_and_lands_on_the_archived_plan(self):
+        response = self.client_for("slv-ok").post(self.url, self.data)
+        plan = SplicePlan.objects.get(closure=self.closure)
+        assert response.status_code == 302
+        assert response.url == plan.get_absolute_url()
+        assert plan.entries.filter(is_express=True).count() == 1
+
+    def test_post_shows_a_refusal_and_changes_nothing(self):
+        SplicePlan.objects.create(closure=self.closure, name="In progress")
+        response = self.client_for("slv-refused").post(self.url, self.data)
+        assert response.status_code == 200
+        assert "active splice plan" in " ".join(response.context["form"].non_field_errors())
+        assert SlackLoop.objects.filter(pk=self.loop.pk).exists()
 
 
 class TestSlackLoopInsertPermissions(TestCase):
