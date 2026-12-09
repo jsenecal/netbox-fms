@@ -24,6 +24,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The fiber circuits guide documents how to be notified when a circuit breaks
+  or clears: subscribing to the circuit, and example event rules that fire
+  once per `is_broken` flip (#224). The plugin relies on NetBox's
+  notifications rather than sending its own.
+
+### Fixed
+
+- A broken fiber circuit now clears when its last broken assignment is
+  unassigned and when it is decommissioned. `is_broken` used to stay true
+  until an analysis rewrote one of the circuit's remaining paths, so the
+  recovery the guide prescribes for a lost path never produced a "cleared"
+  event (#224).
+
 - D3 7.9.0 now ships with the plugin and is served from its static files
   instead of being loaded from the jsDelivr CDN with a floating `d3@7` tag. The
   fiber circuit path diagram and both splice editors work on a NetBox without
@@ -37,8 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   closure and slack loop at a site stacked on the site centroid. Popups and
   the detail sidebar now show the location. Requires netbox-pathways 0.3.0 or
   later (#100).
-
-### Fixed
 
 - Slack-loop popups and sidebar titles on the netbox-pathways map were blank:
   the layer labelled features by a `name` that `SlackLoop` did not have. Loops

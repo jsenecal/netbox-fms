@@ -2178,8 +2178,10 @@ class FiberCircuit(NetBoxModel):
     def save(self, *args, **kwargs):
         """Save; a transition into or out of decommissioned deactivates or reactivates the assignments.
 
-        Reactivation is refused while another circuit holds one of the paths,
-        and re-evaluates the assignments against the hops the paths have now.
+        Decommissioning clears the broken flag, which only active assignments
+        hold up. Reactivation is refused while another circuit holds one of
+        the paths, and re-evaluates the assignments against the hops the paths
+        have now.
         """
         old_status = None
         if self.pk is not None:
@@ -2191,11 +2193,12 @@ class FiberCircuit(NetBoxModel):
         super().save(*args, **kwargs)
         if old_status is None or old_status == self.status:
             return
+        from .path_analysis import AnalysisStats, evaluate_assignments, sync_circuit_broken
+
         if self.status == decommissioned:
             self.paths.filter(active=True).update(active=False)
+            sync_circuit_broken(self)
         elif reactivating:
-            from .path_analysis import AnalysisStats, evaluate_assignments
-
             self.paths.filter(active=False).update(active=True)
             evaluate_assignments(FiberStrandPath.objects.filter(assignments__circuit=self), AnalysisStats())
             self.refresh_from_db(fields=["is_broken"])
