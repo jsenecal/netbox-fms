@@ -26,9 +26,12 @@ from netbox_fms.repair import insert_slack_loop_into_closure
 from netbox_fms.repair_place import NOTE_DISTANCE_LOST, Cut, move_fault
 from tests.conftest import (
     REPAIR_GRANTS,
+    analyzed_path,
     assign_strand_path,
+    connect_front_ports,
     create_fault_with_location,
     make_closure,
+    make_front_port,
     make_mapped_rear_ports,
     make_strand_path,
     make_tray_module,
@@ -182,6 +185,19 @@ class TestInsertSlackLoop(InsertionWorld, TestCase):
         authorization = RouteChangeAuthorization.objects.get(circuit=circuit)
         assert authorization.source_type == ContentType.objects.get_for_model(SplicePlan)
         assert authorization.source_id == plan.pk
+
+    def test_a_protected_jumper_on_the_riding_route_is_left_in_place(self):
+        """#241 protects the jumpers of an assigned route; the cut adopts the far ports, so it deletes none."""
+        strand = self.fc.fiber_strands.get(position=1)
+        jumper = connect_front_ports(strand.front_port_b, make_front_port(self.y, "SLI-JUMP"))
+        circuit = FiberCircuit.objects.create(name="SLI-J", strand_count=1, status=FiberCircuitStatusChoices.ACTIVE)
+        path = analyzed_path(strand)
+        assign_strand_path(circuit, path)
+        assert path.via_cables.filter(cable=jumper).exists()
+        ends = set(CableTermination.objects.filter(cable=jumper).values_list("termination_id", flat=True))
+        self.insert()
+        assert set(CableTermination.objects.filter(cable=jumper).values_list("termination_id", flat=True)) == ends
+        assert RouteChangeAuthorization.objects.filter(circuit=circuit).exists()
 
     def test_the_whole_insertion_queues_each_device_once(self):
         """#226: thousands of saves, one queue row per device, all with the repair reason."""
