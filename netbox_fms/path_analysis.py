@@ -2,7 +2,9 @@
 
 The hop index has one derivation and one writer: this module. The
 incremental job and the reconcile both call it inside one transaction while
-holding the analysis advisory lock.
+holding the analysis advisory lock. The via-cable index (the front-to-front
+cables a path runs through) is written here too, beside the hops; it serves
+protection only and never decides whether an assignment changed.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from .models import (
     FiberCircuitPath,
     FiberStrandPath,
     FiberStrandPathHop,
+    FiberStrandPathViaCable,
     PathAnalysisQueue,
     PathAnomaly,
     RouteChangeAuthorization,
@@ -48,14 +51,21 @@ PATH_FIELDS = (
 )
 
 # The joins from a stored path to the devices it touches: strand landings,
-# plain-cable terminations and the end ports. No device index is stored.
+# plain-cable terminations, the end ports and the ports of its via cables
+# (a far panel with nothing cabled behind it sits on no hop and is no end
+# port). No device index is stored.
 PATH_DEVICE_LOOKUPS = (
     "hops__strand__front_port_a__device_id",
     "hops__strand__front_port_b__device_id",
     "hops__cable__terminations___device_id",
     "end_a_port__device_id",
     "end_b_port__device_id",
+    "via_cables__front_port_a__device_id",
+    "via_cables__front_port_b__device_id",
 )
+
+# What every stored path handed to write_results carries prefetched.
+PATH_PREFETCH = ("hops", "via_cables")
 
 
 @dataclass
@@ -85,10 +95,12 @@ def path_ids_through_devices(device_ids):
     ids = list(device_ids)
     if not ids:
         return set()
-    condition = Q()
+    # One query per lookup: a single filter over all of them would join the hops and the via cables
+    # of every path against each other.
+    found = set()
     for lookup in PATH_DEVICE_LOOKUPS:
-        condition |= Q(**{f"{lookup}__in": ids})
-    return set(FiberStrandPath.objects.filter(condition).values_list("pk", flat=True).distinct())
+        found |= set(FiberStrandPath.objects.filter(**{f"{lookup}__in": ids}).values_list("pk", flat=True))
+    return found
 
 
 def device_ids_on_paths(device_ids=None):
@@ -123,6 +135,13 @@ def _hop_rows(path, chain):
     return [
         FiberStrandPathHop(path=path, position=position, **{f"{kind}_id": ref_id})
         for position, (kind, ref_id) in enumerate(chain.hops, start=1)
+    ]
+
+
+def _via_rows(path, chain):
+    return [
+        FiberStrandPathViaCable(path=path, cable_id=cable_id, front_port_a_id=fp_a, front_port_b_id=fp_b)
+        for cable_id, fp_a, fp_b in dict.fromkeys(chain.via)
     ]
 
 
@@ -165,9 +184,15 @@ def _oriented(chain, refs):
 def write_results(chains, stored_paths, *, computed_at):
     """Store chains as paths: rewrite in place, split on cuts, create the new, drop the lost.
 
-    ``stored_paths`` are the paths in scope with their hops prefetched:
-    every path through an analyzed device plus every path holding a strand
-    of a chain. A path in scope that no chain matches has lost every strand.
+    ``stored_paths`` are the paths in scope with their hops and via cables
+    prefetched: every path through an analyzed device plus every path
+    holding a strand of a chain. A path in scope that no chain matches has
+    lost every strand.
+
+    A path whose hops and ends are unchanged but whose via cables differ
+    (a jumper re-made between the same ports, or a path stored before the
+    via-cable index existed) gets its via rows replaced and nothing else:
+    it is not evaluated, so no assignment moves.
     """
     stats = AnalysisStats()
     stored = {path.pk: path for path in stored_paths}
@@ -190,7 +215,7 @@ def write_results(chains, stored_paths, *, computed_at):
         else:
             matched[path.pk].append(chain)
 
-    unchanged, rewritten = [], []
+    unchanged, rewritten, revia = [], [], []
     for pk, candidates in matched.items():
         path, refs = stored[pk], refs_of[pk]
         keeper = _keeper(refs, candidates)
@@ -203,6 +228,8 @@ def write_results(chains, stored_paths, *, computed_at):
         ):
             path.computed_at = computed_at
             unchanged.append(path)
+            if set(keep.via) != path.via_refs():
+                revia.append((path, keep))
         else:
             for name, value in values.items():
                 setattr(path, name, value)
@@ -212,12 +239,16 @@ def write_results(chains, stored_paths, *, computed_at):
     stats.paths_deleted, kept = _drop_lost(lost)
     FiberStrandPath.objects.bulk_update(unchanged, ["computed_at"], batch_size=BATCH_SIZE)
     FiberStrandPathHop.objects.filter(path_id__in=[path.pk for path, _chain in rewritten]).delete()
+    FiberStrandPathViaCable.objects.filter(path_id__in=[path.pk for path, _chain in rewritten + revia]).delete()
     FiberStrandPath.objects.bulk_update([path for path, _chain in rewritten], PATH_FIELDS, batch_size=BATCH_SIZE)
     created = [FiberStrandPath(**_path_fields(chain, computed_at)) for chain in new_chains]
     FiberStrandPath.objects.bulk_create(created, batch_size=BATCH_SIZE)
     pairs = [*rewritten, *zip(created, new_chains, strict=True)]
     FiberStrandPathHop.objects.bulk_create(
         [hop for path, chain in pairs for hop in _hop_rows(path, chain)], batch_size=BATCH_SIZE
+    )
+    FiberStrandPathViaCable.objects.bulk_create(
+        [via for path, chain in pairs + revia for via in _via_rows(path, chain)], batch_size=BATCH_SIZE
     )
     stats.paths_updated = len(rewritten)
     stats.paths_created = len(created)
@@ -235,6 +266,7 @@ def _drop_lost(lost):
     kept = [path for path in lost if path.pk in referenced]
     FiberStrandPath.objects.filter(pk__in=[path.pk for path in lost if path.pk not in referenced]).delete()
     FiberStrandPathHop.objects.filter(path__in=kept).delete()
+    FiberStrandPathViaCable.objects.filter(path__in=kept).delete()
     FiberStrandPath.objects.filter(pk__in=[path.pk for path in kept]).update(is_defective=False)
     return len(lost) - len(kept), kept
 
@@ -350,7 +382,9 @@ def run_reconcile():
     """
     started = timezone.now()
     plant = load_plant(None)
-    stats = write_results(walk_all(plant), FiberStrandPath.objects.prefetch_related("hops"), computed_at=started)
+    stats = write_results(
+        walk_all(plant), FiberStrandPath.objects.prefetch_related(*PATH_PREFETCH), computed_at=started
+    )
     replace_anomalies(plant.anomalies)
     PathAnalysisQueue.objects.filter(created__lt=started).delete()
     cycle = timedelta(minutes=get_plugin_config("netbox_fms", "path_reconcile_interval_minutes"))
@@ -389,7 +423,7 @@ def analyze_devices(device_ids):
     computed_at = timezone.now()
     plant = load_plant(device_ids)
     in_scope = list(
-        FiberStrandPath.objects.filter(pk__in=path_ids_through_devices(device_ids)).prefetch_related("hops")
+        FiberStrandPath.objects.filter(pk__in=path_ids_through_devices(device_ids)).prefetch_related(*PATH_PREFETCH)
     )
     start_fps = {fp for device_id in device_ids for fp in plant.device_fps.get(device_id, ())}
     for path in in_scope:
@@ -401,7 +435,7 @@ def analyze_devices(device_ids):
     strand_ids = {ref_id for chain in chains for kind, ref_id in chain.hops if kind == "strand"}
     stored = {path.pk: path for path in in_scope}
     joined = FiberStrandPath.objects.filter(hops__strand_id__in=strand_ids).exclude(pk__in=stored).distinct()
-    for path in joined.prefetch_related("hops"):
+    for path in joined.prefetch_related(*PATH_PREFETCH):
         stored[path.pk] = path
     stats = write_results(chains, stored.values(), computed_at=computed_at)
     replace_anomalies(_anomalies_on(plant, device_ids), device_ids=device_ids)

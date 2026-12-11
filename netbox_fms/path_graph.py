@@ -61,7 +61,13 @@ OPEN_CABLE_END = ChainEnd(None, PathEndKindChoices.OPEN, PathEndReasonChoices.CA
 
 @dataclass
 class Chain:
-    """Ordered hops between two classified ends, as the walker emits them."""
+    """Ordered hops between two classified ends, as the walker emits them.
+
+    ``via`` lists the front-to-front cables the chain runs through (patch
+    cords, splice jumpers) as ``(cable_id, a_port_id, b_port_id)``, the
+    ports being the cable's own ends. They are no hops and take no part in
+    the route key; the list has no order and survives ``reversed()`` as is.
+    """
 
     hops: list[tuple[str, int]]
     end_a: ChainEnd
@@ -69,6 +75,7 @@ class Chain:
     cable_ids: list[int]
     is_proposed: bool = False
     is_defective: bool = False
+    via: list[tuple[int, int, int]] = field(default_factory=list)
 
     @property
     def completeness(self):
@@ -90,6 +97,7 @@ class Chain:
             list(reversed(self.cable_ids)),
             self.is_proposed,
             self.is_defective,
+            self.via,
         )
 
 
@@ -348,8 +356,9 @@ def _add_cable_edges(plant, terms_by_cable, ct_cable):
             # A splice jumper or a patch cord: the fiber continues on the other front port.
             for term_a in a:
                 for term_b in b:
-                    plant.graph.add_edge(fp_node(term_a.termination_id), fp_node(term_b.termination_id), kind="splice")
-                    plant.splice_fps.update((term_a.termination_id, term_b.termination_id))
+                    fp_a, fp_b = term_a.termination_id, term_b.termination_id
+                    plant.graph.add_edge(fp_node(fp_a), fp_node(fp_b), kind="splice", via=(cable_id, fp_a, fp_b))
+                    plant.splice_fps.update((fp_a, fp_b))
             continue
         if FP_MODEL in models_:
             # A front port patched onto anything else (an interface) terminates the fiber.
@@ -542,9 +551,11 @@ def walk_from(plant, node):
     if not any(data["kind"] == "crossing" for _u, _v, data in graph.subgraph(component).edges(data=True)):
         return _half_landed_chains(plant, component)
     a, b = sorted(n for n in component if graph.degree(n) <= 1)
-    hops, cables = [], []
+    hops, cables, via = [], [], []
     for u, v in pairwise(nx.shortest_path(graph, a, b)):
         data = graph.edges[u, v]
+        if data["kind"] == "splice":
+            via.append(data["via"])
         if data["kind"] != "crossing":
             continue
         forward = data["near"] == u
@@ -558,6 +569,7 @@ def walk_from(plant, node):
             cables,
             _is_proposed(plant, cables, (a, b)),
             _is_defective(plant, hops),
+            via,
         )
     ]
 

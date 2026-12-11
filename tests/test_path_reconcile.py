@@ -3,6 +3,7 @@
 import threading
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.models import Job
@@ -13,18 +14,29 @@ from django.utils import timezone
 
 from netbox_fms import NetBoxFMSConfig
 from netbox_fms.choices import PathAnalysisReasonChoices
-from netbox_fms.jobs import PathReconcileJob
+from netbox_fms.jobs import PathReconcileJob, seed_via_cables_after_migrate
 from netbox_fms.models import (
     FiberCableType,
     FiberCircuit,
     FiberStrand,
     FiberStrandPath,
+    FiberStrandPathViaCable,
     PathAnalysisQueue,
     RouteChangeAuthorization,
 )
-from netbox_fms.path_analysis import ANALYSIS_LOCK_KEY, run_reconcile, try_analysis_lock
+from netbox_fms.path_analysis import (
+    ANALYSIS_LOCK_KEY,
+    run_reconcile,
+    try_analysis_lock,
+)
 from netbox_fms.services import create_closure_cable
-from tests.conftest import call_command_capture, make_closure_pair
+from tests.conftest import (
+    analyzed_path,
+    assign_strand_path,
+    call_command_capture,
+    make_closure_pair,
+    make_patched_route,
+)
 
 
 class TestRunReconcile(TestCase):
@@ -139,3 +151,48 @@ class TestAdvisoryLock(TestCase):
             release.set()
             holder.join(timeout=10)
         assert try_analysis_lock() is True
+
+
+class TestSeedViaCablesAfterMigrate(TestCase):
+    """The migrate that creates the via-cable index enqueues one reconcile when assignments exist (#241)."""
+
+    INDEX = SimpleNamespace(app_label="netbox_fms", name="0043_fiberstrandpathviacable")
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.rig = make_patched_route("SEED")
+        cls.path = analyzed_path(cls.rig.strand)
+
+    def migrated(self, using="default", plan=None):
+        plan = [(self.INDEX, False)] if plan is None else plan
+        with patch.object(PathReconcileJob, "enqueue") as enqueue:
+            seed_via_cables_after_migrate(sender=None, using=using, plan=plan)
+        return enqueue
+
+    def assign(self, **fields):
+        circuit = FiberCircuit.objects.create(name="SEED-C", strand_count=1)
+        return assign_strand_path(circuit, self.path, **fields)
+
+    def test_enqueues_once_for_any_assignment_when_the_index_is_created(self):
+        self.assign(active=False)
+        self.migrated().assert_called_once_with()
+
+    def test_does_nothing_without_assignments(self):
+        self.migrated().assert_not_called()
+
+    def test_only_the_migrate_that_creates_the_index_enqueues(self):
+        """A plant with assignments but no patch cord keeps an empty index; later migrates must not re-enqueue."""
+        self.assign()
+        FiberStrandPathViaCable.objects.all().delete()
+        self.migrated(plan=[]).assert_not_called()
+        self.migrated(plan=[(self.INDEX, True)]).assert_not_called()
+        self.migrated(using="replica").assert_not_called()
+
+    def test_a_failed_enqueue_is_logged_and_does_not_fail_the_migrate(self):
+        self.assign()
+        with (
+            patch.object(PathReconcileJob, "enqueue", side_effect=ConnectionError("no redis")),
+            self.assertLogs("netbox_fms.jobs", level="WARNING") as logs,
+        ):
+            seed_via_cables_after_migrate(sender=None, using="default", plan=[(self.INDEX, False)])
+        assert "reconcile_fiber_paths" in logs.output[0]

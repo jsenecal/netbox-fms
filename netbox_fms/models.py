@@ -2427,6 +2427,10 @@ class FiberStrandPath(models.Model):
         """Ordered ``(type, id)`` references of the hops; works on prefetched hops too."""
         return [hop.ref for hop in self.hops.all()]
 
+    def via_refs(self):
+        """The ``(cable_id, front_port_a_id, front_port_b_id)`` set of the via cables; works on a prefetch too."""
+        return {(via.cable_id, via.front_port_a_id, via.front_port_b_id) for via in self.via_cables.all()}
+
 
 class FiberStrandPathHop(models.Model):
     """One step of a fiber path: a strand, a plain cable or a provider circuit."""
@@ -2484,6 +2488,50 @@ class FiberStrandPathHop(models.Model):
             if ref_id is not None:
                 return (field_name, ref_id)
         raise ValueError("hop has no reference")
+
+
+class FiberStrandPathViaCable(models.Model):
+    """A front-to-front cable a fiber path runs through: a patch cord or a splice jumper.
+
+    Written by path analysis next to the hops and read only by protection.
+    The two ports are the cable's own A and B ends, whichever way the path
+    runs, so the row is the same for a path and its reverse. A cable with
+    several terminations on one end can carry a path through more than one
+    pair of its ports, so a row is one such pair, not one cable.
+    """
+
+    path = models.ForeignKey(
+        to="netbox_fms.FiberStrandPath",
+        on_delete=models.CASCADE,
+        related_name="via_cables",
+    )
+    cable = models.ForeignKey(
+        to="dcim.Cable",
+        on_delete=models.CASCADE,
+        related_name="fiber_path_vias",
+    )
+    front_port_a = models.ForeignKey(
+        to="dcim.FrontPort",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+    front_port_b = models.ForeignKey(
+        to="dcim.FrontPort",
+        on_delete=models.CASCADE,
+        related_name="+",
+    )
+
+    class Meta:
+        ordering = ("path", "pk")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["path", "cable", "front_port_a", "front_port_b"],
+                name="fiberstrandpathviacable_unique_leg",
+            ),
+        ]
+
+    def __str__(self):
+        return f"via cable {self.cable_id}"
 
 
 class PathAnomaly(models.Model):

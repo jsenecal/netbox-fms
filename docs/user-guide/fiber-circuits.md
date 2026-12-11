@@ -372,16 +372,31 @@ refused (`ProtectedError`, or an error message in the UI) for:
 
 - a **strand** that is a hop of an active assignment;
 - a **cable** that is a hop, or carries a strand that is a hop;
+- a **cable between two front ports** of the route: a patch cord between two
+  panels, or the splice jumper between two tray ports;
 - a **provider circuit** that is a hop;
-- a **front port** that is an end of an active assignment, or that has such a
-  strand landed on it (this also stops a device delete that would cascade
-  into one).
+- a **front port** that is an end of an active assignment, that has such a
+  strand landed on it, or that sits on either end of a patch cord or jumper
+  of the route (this also stops a device delete that would cascade into
+  one);
+- a **rear port** behind any of those front ports.
+
+Two limits are deliberate:
+
+- The cord from a path end onto an equipment interface is not part of the
+  route and is not protected. The end port itself is.
+- Protection refuses deletion only. Moving a protected cable to other ports
+  is allowed; the next analysis sees the changed route and marks the
+  assignment broken.
 
 An unassigned path never blocks deletion; the next analysis simply updates
 or removes it. Splice plans touching protected fibers cannot be applied:
 `/api/plugins/fms/splice-plans/{id}/bulk-update/` returns HTTP 409 listing
 the conflicting circuit names, and the closure Pending Work tab shows the
-same.
+same. Applying a plan is refused the same way (HTTP 409 from
+`/api/plugins/fms/splice-plans/{id}/apply/`) when it would delete a jumper or
+patch cord of an active assignment, including a live splice the plan leaves
+out; nothing is applied.
 
 ### The protecting endpoint
 

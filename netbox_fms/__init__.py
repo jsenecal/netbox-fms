@@ -39,14 +39,16 @@ class NetBoxFMSConfig(PluginConfig):
 
         connect_signals()
 
+        from django.db.models.signals import post_migrate
         from netbox.jobs import system_job
         from netbox.plugins import get_plugin_config
 
-        from .jobs import PathReconcileJob
+        from .jobs import PathReconcileJob, seed_via_cables_after_migrate
 
         # Registered here rather than with the decorator because the interval is a plugin setting.
         # rqworker reads the registry after every ready(), so this runtime registration is picked up.
         system_job(interval=int(get_plugin_config("netbox_fms", "path_reconcile_interval_minutes")))(PathReconcileJob)
+        post_migrate.connect(seed_via_cables_after_migrate, sender=self, dispatch_uid="fms_seed_via_cables")
 
         from utilities.counters import connect_counters
 

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Upgrade note.** Migration 0043 only creates the empty via-cable index;
+a fiber path reconcile run by the new version fills it. Until then patch
+cords, jumpers and the ports behind them are as unprotected as before the
+upgrade, while the assignments look healthy. After `migrate`, the plugin
+enqueues one reconcile, on the migrate that applies 0043, when assignments exist; but
+that job only fills the index when the worker that picks it up already runs
+the new version. A worker left running during `migrate` (the usual order of
+a NetBox upgrade, where the services are restarted last) still has the old
+code loaded: its reconcile completes without filling anything, and the next
+one is the scheduled run, up to `path_reconcile_interval_minutes` later. So
+after restarting the services, unless you know the worker was stopped during
+`migrate`, run:
+
+```bash
+python manage.py reconcile_fiber_paths
+```
+
 ### Added
 
 - France Telecom fiber color scheme -- `FiberCableType.color_scheme` now
@@ -98,6 +115,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stays `is_broken`), and table exports carry the text Healthy / Broken /
   Inactive in place of a boolean (#223).
 
+- Applying a splice plan that would delete a splice jumper or patch cord of
+  an active assignment is refused (HTTP 409 from the `apply` action, an error
+  message on the closure Pending Work tab) and nothing is applied. This
+  includes a live splice the plan merely leaves out, which used to be removed
+  without a check.
+
+- The refusal to delete a port mapping of an assigned route names the port
+  being deleted and its device ("rear port RP1 on Panel B") instead of a
+  front port id. Deleting the mapping itself is refused as "the port mapping
+  of front port ...".
+
 ### Fixed
 
 - A fault's location mark is checked against the cable's sheath marks only
@@ -125,6 +153,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stylesheets on a production install. The Installation guide also gains an
   "Upgrading" section, since the step should be repeated after each plugin
   upgrade: a release may ship new builds of those assets (#246).
+
+- Circuit protection covers the whole route (#241). An active assignment now
+  refuses the deletion of the front-to-front cables its path runs through
+  (a patch cord between two panels, a splice jumper between two tray ports),
+  of the front ports on both ends of such a cable (the far panel port no
+  strand lands on) and of the rear ports behind them. The `protecting`
+  endpoint, the "Fiber circuits" tab on a cable and the splice editor answer
+  for these objects too. Path analysis records the cables in a new
+  via-cable index beside the hops; hops, assigned-hop snapshots and route
+  keys do not change, and no assignment is broken or rewritten by the
+  upgrade. The cord from a path end onto an equipment interface is not on
+  the route and stays unprotected. Protection is delete-only: moving a
+  protected cable to other ports is still allowed and shows up as a broken
+  assignment after the next analysis.
 
 ## [0.8.0] - 2026-10-27
 
