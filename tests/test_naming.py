@@ -11,7 +11,14 @@ import pytest
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from netbox_fms import naming
-from tests.conftest import NAME_TEMPLATES, ClosurePairMixin, call_command_capture, port_labels, port_names
+from tests.conftest import (
+    NAME_TEMPLATES,
+    ClosurePairMixin,
+    call_command_capture,
+    fms_plugins_config,
+    port_labels,
+    port_names,
+)
 
 
 class Stub:
@@ -126,13 +133,15 @@ class TestResolution(SimpleTestCase):
         assert naming.resolve_source(naming.FRONT_PORT_LABEL) == naming.DEFAULT_FRONT_PORT_LABEL
         assert naming.resolve_source(naming.REAR_PORT_LABEL) == naming.DEFAULT_REAR_PORT_LABEL
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "CFG-{{ strand }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "CFG-{{ strand }}"}))
     def test_plugin_config_beats_builtin(self):
         assert naming.resolve_source(naming.FRONT_PORT_LABEL) == "CFG-{{ strand }}"
         # The other target still falls through to its default.
         assert naming.resolve_source(naming.REAR_PORT_LABEL) == naming.DEFAULT_REAR_PORT_LABEL
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "", "rear_port_label_template": ""}})
+    @override_settings(
+        PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "", "rear_port_label_template": ""})
+    )
     def test_empty_config_disables_label_management(self):
         """An explicit empty template compiles to None: leave stored labels alone."""
         compiled = naming.compile_labels()
@@ -142,7 +151,7 @@ class TestResolution(SimpleTestCase):
     def test_configured_template_rendering_empty_is_not_none(self):
         """An empty render from a real template is a deliberate blank, not "unset"."""
         with override_settings(
-            PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "{% if tube %}T{{ tube }}{% endif %}"}}
+            PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "{% if tube %}T{{ tube }}{% endif %}"})
         ):
             compiled = naming.compile_labels()
             assert naming.render(naming.FRONT_PORT_LABEL, compiled, {"tube": None}) == ""
@@ -161,22 +170,22 @@ class TestPluginConfigSyntaxGuard(SimpleTestCase):
     provisioning call would raise.
     """
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": MALFORMED}))
     def test_compile_labels_raises_naming_error(self):
         with pytest.raises(naming.NamingError, match="syntax"):
             naming.compile_labels()
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_label_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_label_template": MALFORMED}))
     def test_validate_plugin_config_names_the_setting(self):
         problems = naming.validate_plugin_config()
         assert [key for key, _msg in problems] == ["rear_port_label_template"]
         assert "syntax" in problems[0][1]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "{{ cable }}:F{{ strand }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "{{ cable }}:F{{ strand }}"}))
     def test_validate_plugin_config_clean_config(self):
         assert naming.validate_plugin_config() == []
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_label_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_label_template": MALFORMED}))
     def test_startup_check_logs_without_raising(self):
         """A bad setting must be reported at startup, never block NetBox booting."""
         from netbox_fms import NetBoxFMSConfig
@@ -218,14 +227,14 @@ class TestValidation(SimpleTestCase):
 class TestRender(SimpleTestCase):
     def test_truncates_to_max_length(self):
         """dcim port label columns are 64 characters; the render must fit them."""
-        with override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "{{ cable }}"}}):
+        with override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "{{ cable }}"})):
             compiled = naming.compile_labels()
             rendered = naming.render(naming.FRONT_PORT_LABEL, compiled, {"cable": "L" * 100})
         assert len(rendered) == 64
 
     def test_context_scoped_to_target_tokens(self):
         """A rear template cannot see strand tokens even if the caller passes them."""
-        with override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_label_template": "{{ strand }}"}}):
+        with override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_label_template": "{{ strand }}"})):
             compiled = naming.compile_labels()
             with pytest.raises(naming.NamingError):
                 naming.render(naming.REAR_PORT_LABEL, compiled, {"cable": "NST", "strand": 7})
@@ -383,7 +392,9 @@ class TestProvisionedLabels(LabelFixtureMixin, TestCase):
         self._build("CRB", construction="ribbon", tube=False, ribbon=True)
         assert port_labels(self.dev_a, FrontPort) == ["CRB / R1 / Blue / F1", "CRB / R1 / Orange / F2"]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "", "rear_port_label_template": ""}})
+    @override_settings(
+        PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "", "rear_port_label_template": ""})
+    )
     def test_opted_out_provisioning_leaves_labels_blank(self):
         from dcim.models import FrontPort, RearPort
 
@@ -391,7 +402,7 @@ class TestProvisionedLabels(LabelFixtureMixin, TestCase):
         assert port_labels(self.dev_a, FrontPort) == ["", ""]
         assert port_labels(self.dev_a, RearPort) == [""]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": MALFORMED}))
     def test_malformed_config_degrades_to_blank_labels(self):
         """Provisioning must survive a broken plugin-config template."""
         from dcim.models import FrontPort
@@ -423,14 +434,16 @@ class TestRelabelSignal(LabelFixtureMixin, TestCase):
 
         _fct, fc = self._build("END")
         with override_settings(
-            PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "{{ device }}:{{ end }}:F{{ strand }}"}}
+            PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "{{ device }}:{{ end }}:F{{ strand }}"})
         ):
             fc.cable.save()
 
         assert port_labels(self.dev_a, FrontPort) == ["LBL-A:A:F1", "LBL-A:A:F2"]
         assert port_labels(self.dev_b, FrontPort) == ["LBL-B:B:F1", "LBL-B:B:F2"]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "", "rear_port_label_template": ""}})
+    @override_settings(
+        PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "", "rear_port_label_template": ""})
+    )
     def test_operator_labels_survive_when_opted_out(self):
         """The None protocol: no configured template means no label write."""
         from dcim.models import FrontPort, RearPort
@@ -456,7 +469,7 @@ class TestRelabelSignal(LabelFixtureMixin, TestCase):
         _fct, fc = self._build("SAFE")
         before = port_labels(self.dev_a, FrontPort)
 
-        with override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_label_template": MALFORMED}}):
+        with override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_label_template": MALFORMED})):
             fc.cable.description = "touched"
             fc.cable.save()  # must not raise
 
@@ -526,7 +539,9 @@ class TestRerenderPortLabelsCommand(LabelFixtureMixin, TestCase):
         strand_fp_ids = {fp_id for s in fc1.fiber_strands.all() for fp_id in (s.front_port_a_id, s.front_port_b_id)}
         assert {fp.pk for fp in relabeled} == strand_fp_ids
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "", "rear_port_label_template": ""}})
+    @override_settings(
+        PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "", "rear_port_label_template": ""})
+    )
     def test_opted_out_run_leaves_operator_labels_alone(self):
         from dcim.models import FrontPort
 
@@ -538,7 +553,7 @@ class TestRerenderPortLabelsCommand(LabelFixtureMixin, TestCase):
         assert out == "" and err == ""
         assert set(FrontPort.objects.values_list("label", flat=True)) == {"Rack-7"}
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": MALFORMED}))
     def test_broken_template_is_reported_not_raised(self):
         from dcim.models import FrontPort
 
@@ -554,7 +569,7 @@ class TestRerenderPortLabelsCommand(LabelFixtureMixin, TestCase):
 class TestProvisioningRenderFailure(LabelFixtureMixin, TestCase):
     """A template that compiles but fails at render must not break provisioning."""
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "{{ bogus }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "{{ bogus }}"}))
     def test_undefined_token_degrades_to_blank_front_labels(self):
         from dcim.models import FrontPort, RearPort
 
@@ -585,7 +600,7 @@ class TestTrayLabelToken(LabelFixtureMixin, TestCase):
         )
         return tray, assignment
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": _TRAY_TEMPLATE}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": _TRAY_TEMPLATE}))
     def test_assignment_save_renders_tray_into_labels(self):
         from dcim.models import FrontPort
 
@@ -595,7 +610,7 @@ class TestTrayLabelToken(LabelFixtureMixin, TestCase):
         # The far device has no assignment; its labels stay tray-less.
         assert port_labels(self.dev_b, FrontPort) == ["F1", "F2"]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": _TRAY_TEMPLATE}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": _TRAY_TEMPLATE}))
     def test_assignment_delete_clears_tray_from_labels(self):
         from dcim.models import FrontPort
 
@@ -609,19 +624,19 @@ class TestTrayLabelToken(LabelFixtureMixin, TestCase):
 
         assert naming.labels_use_tray() is False
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": _TRAY_TEMPLATE}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": _TRAY_TEMPLATE}))
     def test_labels_use_tray_detects_the_token(self):
         from netbox_fms import naming
 
         assert naming.labels_use_tray() is True
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": ""}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": ""}))
     def test_labels_use_tray_skips_opted_out_target(self):
         from netbox_fms import naming
 
         assert naming.labels_use_tray() is False
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": "{% if tray %}{{ tray "}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": "{% if tray %}{{ tray "}))
     def test_labels_use_tray_tolerates_malformed_template(self):
         """The gate must never raise: a malformed template is someone else's
         problem (startup check, render guards); the gate just answers False.
@@ -630,7 +645,7 @@ class TestTrayLabelToken(LabelFixtureMixin, TestCase):
 
         assert naming.labels_use_tray() is False
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_label_template": _TRAY_TEMPLATE}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_label_template": _TRAY_TEMPLATE}))
     def test_relabel_guard_tolerates_cascading_tube_delete(self):
         """A cascade that already removed the tube must not break the handler."""
         from netbox_fms.models import BufferTube
@@ -668,7 +683,7 @@ class TestNameTargets(SimpleTestCase):
     def test_unset_name_templates_compile_to_none(self):
         assert naming.compile_names() == {naming.FRONT_PORT_NAME: None, naming.REAR_PORT_NAME: None}
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_name_template": "{{ cable }}-F{{ strand }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_name_template": "{{ cable }}-F{{ strand }}"}))
     def test_name_render_is_not_truncated(self):
         """Names are pre-checked for length, so an overflow must stay visible, not be silently cut."""
         compiled = naming.compile_names()
@@ -680,7 +695,7 @@ class TestNameTargets(SimpleTestCase):
         with pytest.raises(naming.NamingError, match="render"):
             naming.validate(naming.FRONT_PORT_NAME, "{{ tray }}")
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_name_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_name_template": MALFORMED}))
     def test_startup_validation_covers_name_templates(self):
         assert [key for key, _msg in naming.validate_plugin_config()] == ["rear_port_name_template"]
 
@@ -699,7 +714,7 @@ class TestMaxLength(SimpleTestCase):
     def test_label_truncation_tracks_the_dcim_label_column(self):
         from dcim.models import RearPort
 
-        with override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_label_template": "{{ cable }}"}}):
+        with override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_label_template": "{{ cable }}"})):
             compiled = naming.compile_labels()
             with mock.patch.object(RearPort._meta.get_field("label"), "max_length", 5):
                 rendered = naming.render(naming.REAR_PORT_LABEL, compiled, {"cable": "L" * 100})
@@ -718,7 +733,7 @@ class TestProvisionedNames(LabelFixtureMixin, TestCase):
     def _fallbacks(warnings):
         return [w for w in warnings if "fell back" in w]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": NAME_TEMPLATES})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config(NAME_TEMPLATES))
     def test_templates_name_new_ports(self):
         from dcim.models import FrontPort, RearPort
 
@@ -729,7 +744,7 @@ class TestProvisionedNames(LabelFixtureMixin, TestCase):
         assert port_names(self.dev_a, RearPort) == ["NM-A-T1"]
 
     @override_settings(
-        PLUGINS_CONFIG={"netbox_fms": {"front_port_name_template": NAME_TEMPLATES["front_port_name_template"]}}
+        PLUGINS_CONFIG=fms_plugins_config({"front_port_name_template": NAME_TEMPLATES["front_port_name_template"]})
     )
     def test_unset_rear_template_keeps_the_pk_grammar(self):
         from dcim.models import FrontPort, RearPort
@@ -738,7 +753,7 @@ class TestProvisionedNames(LabelFixtureMixin, TestCase):
         assert port_names(self.dev_a, FrontPort) == ["HALF-A-F1", "HALF-A-F2"]
         assert port_names(self.dev_a, RearPort) == [f"{fc.cable_id}:T1"]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_name_template": "{{ cable }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_name_template": "{{ cable }}"}))
     def test_duplicate_names_fall_back_to_pk_on_both_ends(self):
         from dcim.models import FrontPort
 
@@ -752,7 +767,7 @@ class TestProvisionedNames(LabelFixtureMixin, TestCase):
         assert "front_port_name_template" in fallbacks[0]
         assert "DUP" in fallbacks[0]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"rear_port_name_template": "{{ 'x' * 70 }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"rear_port_name_template": "{{ 'x' * 70 }}"}))
     def test_overlong_name_falls_back_to_pk(self):
         from dcim.models import RearPort
 
@@ -762,7 +777,7 @@ class TestProvisionedNames(LabelFixtureMixin, TestCase):
         assert "70 characters" in fallbacks[0]
         assert "rear_port_name_template" in fallbacks[0]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": NAME_TEMPLATES})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config(NAME_TEMPLATES))
     def test_collision_with_an_existing_port_falls_back_on_that_device_only(self):
         from dcim.models import FrontPort, RearPort
 
@@ -776,7 +791,7 @@ class TestProvisionedNames(LabelFixtureMixin, TestCase):
         assert len(fallbacks) == 1
         assert "COL-A-F1" in fallbacks[0]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_name_template": MALFORMED}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_name_template": MALFORMED}))
     def test_malformed_name_template_falls_back_to_pk(self):
         from dcim.models import FrontPort
 

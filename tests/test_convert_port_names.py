@@ -17,6 +17,7 @@ from tests.conftest import (
     NAME_TEMPLATES,
     ClosurePairMixin,
     call_command_capture,
+    fms_plugins_config,
     land_strands,
     make_central_core_type,
     make_ribbon_in_tube_type,
@@ -243,7 +244,7 @@ class TestConvertPortNamesOwnership(ConvertFixtureMixin, TestCase):
 class TestConvertPortNamesTemplates(ConvertFixtureMixin, TestCase):
     """A configured name template is the scheme the command converges on."""
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": NAME_TEMPLATES})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config(NAME_TEMPLATES))
     def test_configured_template_converges_existing_names(self):
         self._build_legacy("TPL")
 
@@ -253,7 +254,7 @@ class TestConvertPortNamesTemplates(ConvertFixtureMixin, TestCase):
         assert port_names(self.dev_b, FrontPort) == ["TPL-B-F1", "TPL-B-F2"]
         assert port_names(self.dev_b, RearPort) == ["TPL-B-T1"]
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": NAME_TEMPLATES})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config(NAME_TEMPLATES))
     def test_second_run_on_template_names_is_a_no_op(self):
         """A port's own current name must not count as a collision against itself."""
         self._build_legacy("AGAIN")
@@ -264,7 +265,7 @@ class TestConvertPortNamesTemplates(ConvertFixtureMixin, TestCase):
         assert out == ""
         assert err == ""
 
-    @override_settings(PLUGINS_CONFIG={"netbox_fms": {"front_port_name_template": "{{ cable }}"}})
+    @override_settings(PLUGINS_CONFIG=fms_plugins_config({"front_port_name_template": "{{ cable }}"}))
     def test_template_fallback_is_reported_and_pk_names_applied(self):
         fc = self._build_legacy("FB")
 

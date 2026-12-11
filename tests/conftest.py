@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from dcim.models import Device, DeviceRole, DeviceType, FrontPort, Manufacturer, Module, ModuleBay, ModuleType, Site
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
@@ -30,6 +31,15 @@ NAME_TEMPLATES = {
     "front_port_name_template": "{{ cable }}-{{ end }}-F{{ strand }}",
     "rear_port_name_template": "{{ cable }}-{{ end }}{% if tube_name %}-{{ tube_name }}{% endif %}",
 }
+
+
+def fms_plugins_config(fms):
+    """``PLUGINS_CONFIG`` with ``fms`` as the netbox_fms settings and every other plugin's entry kept.
+
+    Overriding the whole setting would drop the entries other installed plugins
+    read (netbox-branching looks up its own on every request).
+    """
+    return {**settings.PLUGINS_CONFIG, "netbox_fms": fms}
 
 
 def port_names(device, model):
