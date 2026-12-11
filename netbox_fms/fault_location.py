@@ -79,18 +79,23 @@ def _flip(leg):
     return replace(leg, start_nodes=leg.end_nodes, end_nodes=leg.start_nodes)
 
 
+def boundaries_touching(legs, nodes):
+    """The leg boundaries any of ``nodes`` sits at; boundary i is before legs[i], len(legs) is the far end."""
+    boundaries = [legs[0].start_nodes]
+    boundaries += [before.end_nodes & after.start_nodes for before, after in zip(legs, legs[1:], strict=False)]
+    boundaries.append(legs[-1].end_nodes)
+    return [i for i, boundary in enumerate(boundaries) if boundary & nodes]
+
+
 def _placed_slack(legs, slack):
-    """Map boundary index to coiled length; boundary i sits before legs[i], len(legs) is the far end.
+    """Map boundary index to coiled length.
 
     A coil is placed only when its nodes touch exactly one boundary. A node a route revisits touches
     several, so its coil cannot be pinned down and is left to the scale factor instead.
     """
-    boundaries = [legs[0].start_nodes]
-    boundaries += [before.end_nodes & after.start_nodes for before, after in zip(legs, legs[1:], strict=False)]
-    boundaries.append(legs[-1].end_nodes)
     placed = {}
     for point in slack:
-        hits = [i for i, nodes in enumerate(boundaries) if nodes & point.nodes]
+        hits = boundaries_touching(legs, point.nodes)
         if len(hits) == 1:
             placed[hits[0]] = placed.get(hits[0], 0.0) + point.length_m
     return placed
@@ -231,36 +236,91 @@ def route_legs(cable_id):
     return _oriented(legs, cable_id)
 
 
-def slack_points(fiber_cable):
-    """The cable's slack loops as SlackPoints; loops on a cable type without a mark unit are left out."""
+def location_nodes(locations):
+    """The pathways nodes of dcim Locations: each location, and the structure it is when it has one."""
     from netbox_pathways.registry import LOCATION_IDENTITY_ACCESSOR
 
+    nodes = set()
+    for location in locations:
+        nodes.add(("location", location.pk))
+        structure = getattr(location, LOCATION_IDENTITY_ACCESSOR, None)
+        if structure is not None:
+            nodes.add(("structure", structure.pk))
+    return frozenset(nodes)
+
+
+def slack_points(fiber_cable):
+    """The cable's slack loops as SlackPoints; loops on a cable type without a mark unit are left out."""
     unit = fiber_cable.fiber_cable_type.mark_unit
     if not unit:
         return []
-    points = []
-    for loop in fiber_cable.slack_loops.select_related("location"):
-        nodes = set()
-        if loop.location is not None:
-            nodes.add(("location", loop.location.pk))
-            structure = getattr(loop.location, LOCATION_IDENTITY_ACCESSOR, None)
-            if structure is not None:
-                nodes.add(("structure", structure.pk))
-        points.append(SlackPoint(frozenset(nodes), float(to_meters(loop.loop_length, unit))))
-    return points
+    return [
+        SlackPoint(
+            location_nodes([loop.location] if loop.location is not None else []),
+            float(to_meters(loop.loop_length, unit)),
+        )
+        for loop in fiber_cable.slack_loops.select_related("location")
+    ]
 
 
-def _dcim_length_m(cable):
-    return None if cable.length is None else float(to_meters(cable.length, cable.length_unit))
+def from_meters(meters, unit):
+    """A length in meters expressed in ``unit``, to the hundredth: the inverse of NetBox's ``to_meters``."""
+    return (Decimal(meters) / to_meters(1, unit)).quantize(Decimal("0.01"))
+
+
+def dcim_length_m(cable):
+    """The dcim Cable's own length in meters, or None."""
+    return None if cable.length is None else to_meters(cable.length, cable.length_unit)
+
+
+def _marks(fiber_cable):
+    """The cable's (start mark, mark unit) when a mark can be turned into a distance, else None."""
+    unit = fiber_cable.fiber_cable_type.mark_unit
+    return (fiber_cable.start_mark, unit) if unit and fiber_cable.start_mark is not None else None
+
+
+def _marks_fall(fiber_cable):
+    """True when the sheath marks count down from the A end."""
+    return fiber_cable.end_mark is not None and fiber_cable.end_mark < fiber_cable.start_mark
+
+
+def mark_within_cable(fiber_cable, mark):
+    """False when both of the cable's marks are known and ``mark`` lies outside them, whichever way they run."""
+    start, end = fiber_cable.start_mark, fiber_cable.end_mark
+    return start is None or end is None or min(start, end) <= mark <= max(start, end)
+
+
+def mark_distance_m(fiber_cable, mark):
+    """Meters from the cable's A end to a sheath mark; None without a start mark or a mark unit.
+
+    The start mark is read at the A end, so the distance is how far the mark is from it, whether the marks
+    count up or down along the cable.
+    """
+    marks = _marks(fiber_cable)
+    return None if marks is None else to_meters(abs(mark - marks[0]), marks[1])
+
+
+def distance_mark(fiber_cable, distance_m):
+    """The sheath mark ``distance_m`` meters from the A end, the inverse of :func:`mark_distance_m`; None likewise."""
+    marks = _marks(fiber_cable)
+    if marks is None:
+        return None
+    offset = from_meters(distance_m, marks[1])
+    return marks[0] - offset if _marks_fall(fiber_cable) else marks[0] + offset
 
 
 def cable_length_m(fiber_cable):
     """The cable's length in meters: the dcim length, else the span of its sheath marks, else None."""
-    length = _dcim_length_m(fiber_cable.cable)
-    unit = fiber_cable.fiber_cable_type.mark_unit
-    if length is None and unit and fiber_cable.start_mark is not None and fiber_cable.end_mark is not None:
-        length = float(to_meters(abs(fiber_cable.end_mark - fiber_cable.start_mark), unit))
-    return length
+    length = dcim_length_m(fiber_cable.cable)
+    if length is None and fiber_cable.end_mark is not None:
+        length = mark_distance_m(fiber_cable, fiber_cable.end_mark)
+    return None if length is None else float(length)
+
+
+def distance_past_cable(fiber_cable, distance_m):
+    """True when the cable's length is known and ``distance_m`` from its A end runs beyond it."""
+    length = cable_length_m(fiber_cable)
+    return length is not None and distance_m > length
 
 
 def _route_inputs(fiber_cable):
@@ -307,11 +367,8 @@ def _distance_on_cable(fiber_cable, distance_m, from_end, next_hop=None):
 
 def estimate_from_mark(fault):
     """Estimate from the jacket mark; the cable's start mark is read at its A end."""
-    fiber_cable = fault.fiber_cable
-    unit = fiber_cable.fiber_cable_type.mark_unit
-    if fiber_cable.start_mark is None or not unit:
-        return Estimate(None, NOTE_NO_START_MARK)
-    return Estimate(float(to_meters(abs(fault.location_mark - fiber_cable.start_mark), unit)), "")
+    distance = mark_distance_m(fault.fiber_cable, fault.location_mark)
+    return Estimate(None, NOTE_NO_START_MARK) if distance is None else Estimate(float(distance), "")
 
 
 def _hop_label(hop):
@@ -321,7 +378,8 @@ def _hop_label(hop):
 def _hop_length_m(hop):
     if hop.strand_id:
         return cable_length_m(hop.strand.fiber_cable)
-    return _dcim_length_m(hop.cable) if hop.cable_id else None
+    length = dcim_length_m(hop.cable) if hop.cable_id else None
+    return None if length is None else float(length)
 
 
 def _cable_end_at(cable, devices):

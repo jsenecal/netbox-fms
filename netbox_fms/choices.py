@@ -393,6 +393,7 @@ class PathAnalysisReasonChoices(ChoiceSet):
     FAULT_CHANGED = "fault_changed"
     CLOSURE_ENTRY_CHANGED = "closure_entry_changed"
     BULK_OPERATION = "bulk_operation"
+    REPAIR = "repair"
 
     CHOICES = (
         (CABLE_CHANGED, _("Cable changed")),
@@ -403,4 +404,5 @@ class PathAnalysisReasonChoices(ChoiceSet):
         (FAULT_CHANGED, _("Fault changed")),
         (CLOSURE_ENTRY_CHANGED, _("Closure entry changed")),
         (BULK_OPERATION, _("Bulk operation")),
+        (REPAIR, _("Cable repair")),
     )

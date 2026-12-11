@@ -4,12 +4,26 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
-from dcim.models import Device, DeviceRole, DeviceType, FrontPort, Manufacturer, Module, ModuleBay, ModuleType, Site
+from dcim.models import (
+    Cable,
+    Device,
+    DeviceRole,
+    DeviceType,
+    FrontPort,
+    Manufacturer,
+    Module,
+    ModuleBay,
+    ModuleType,
+    RearPort,
+    Site,
+)
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.management import call_command
 from django.test import RequestFactory
 from rest_framework.test import APIClient
+
+from netbox_fms.models import FiberCable, SplicePlan
 
 
 @pytest.fixture(autouse=True)
@@ -395,6 +409,16 @@ def superuser_client(username):
     return client
 
 
+# Grants a cable repair needs (see netbox_fms.repair.fiber_cable_to_repair), for user_with and friends.
+REPAIR_GRANTS = [
+    (FiberCable, ["view", "change", "add"], None),
+    (Cable, ["add"], None),
+    (RearPort, ["add"], None),
+    (FrontPort, ["add"], None),
+    (SplicePlan, ["approve"], None),
+]
+
+
 def ui_client_with(username, grants):
     """Session-logged-in Django client whose permissions are ``grants`` (for the UI views)."""
     from django.test import Client
@@ -650,3 +674,28 @@ def create_fault_with_location(**fields):
         FiberFault.objects.filter(pk=fault.pk).update(**location)
         fault.refresh_from_db()
     return fault
+
+
+def make_x_to_y_cable(cls, prefix):
+    """A 12-strand, two-tube loose-tube FiberCable from X to Y with serial S1 and marks 100/900."""
+    from decimal import Decimal
+
+    from netbox_fms.models import BufferTubeTemplate, FiberCableType
+    from netbox_fms.services import create_closure_cable
+
+    pair = make_closure_pair(prefix)
+    cls.x, cls.y = pair.dev_a, pair.dev_b
+    fct = FiberCableType.objects.create(
+        manufacturer=pair.mfr, model=f"{prefix}-LT12", strand_count=12, construction="loose_tube", mark_unit="m"
+    )
+    for i in (1, 2):
+        BufferTubeTemplate.objects.create(fiber_cable_type=fct, name=f"T{i}", position=i, fiber_count=6)
+    cls.fc, _ = create_closure_cable(
+        device_a=cls.x,
+        device_b=cls.y,
+        fiber_cable_type=fct,
+        cable_attrs={"type": "smf-os2", "label": prefix, "length": 800, "length_unit": "m"},
+    )
+    FiberCable.objects.filter(pk=cls.fc.pk).update(serial_number="S1", start_mark=Decimal(100), end_mark=Decimal(900))
+    cls.fc.refresh_from_db()
+    return pair

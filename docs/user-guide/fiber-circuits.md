@@ -264,13 +264,15 @@ authorization exists, and the first and last strand hops are unchanged (same
 end strands on the same devices), it accepts the new hops as the assignment,
 keeps the circuit healthy, and consumes the authorization. Today only
 **slack-loop insertion** into a closure writes one, for the circuits riding
-the cut cable. Splice plan authorization is future work.
+the cut cable; its source is the archived splice plan that records the new
+splices. Splice plan authorization is future work.
 
 !!! note
-    Slack-loop insertion clears the circuits' broken state automatically only
-    when the assigned path also crosses other cables. A path made of the cut
-    cable alone loses its hops with the cable and becomes `path_lost`; it
-    needs acknowledging.
+    The cut cable's B half is a new cable with new strands. A circuit whose
+    path begins or ends on the cut cable can therefore have a different end
+    strand after the insertion, and a path made of the cut cable alone
+    always does. Such a circuit stays broken (`hops_changed`) and needs
+    acknowledging.
 
 ### Acknowledging
 

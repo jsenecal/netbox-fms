@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 """Tests for the closure cable flow (service, wizard forms, wizard view)."""
 
 from unittest import mock
@@ -23,7 +25,7 @@ from netbox_fms.forms import (
 )
 from netbox_fms.models import BufferTubeTemplate, ClosureCableEntry, FiberCable, FiberCableType, RibbonTemplate
 from netbox_fms.services import create_closure_cable
-from tests.conftest import make_central_core_type, make_closure_pair, make_infra, make_ribbon_in_tube_type
+from tests.conftest import make_central_core_type, make_closure_pair, make_infra, make_ribbon_in_tube_type, user_with
 
 
 class TestCreateClosureCable(TestCase):
@@ -281,7 +283,10 @@ class TestClosureCableWizardForms(TestCase):
         object selector popup so duplicate device names across sites can be
         disambiguated by site/location/rack filters."""
         assert ClosureCableWizardStep1Form(near_device=self.device_a).fields["far_end_device"].selector
-        assert InsertSlackLoopForm().fields["closure"].selector
+        unrouted = SimpleNamespace(fiber_cable=SimpleNamespace(cable_id=0))
+        form = InsertSlackLoopForm(user=user_with("icf-user", []), slack_loop=unrouted)
+        assert form.fields["closure"].selector
+        assert "route_split" not in form.fields
 
     def test_step2_type_choices_are_fiber_only(self):
         values = {value for value, _label in ClosureCableWizardStep2Form().fields["type"].choices if value}

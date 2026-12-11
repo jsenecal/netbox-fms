@@ -87,6 +87,8 @@ from .models import (
     apply_user_located_at,
     validate_fault_strands,
 )
+from .repair import repair_closures
+from .repair_place import route_choices
 from .services import import_live_state
 
 # ---------------------------------------------------------------------------
@@ -1420,6 +1422,26 @@ class InsertSlackLoopForm(forms.Form):
         label=_("Express Strand Positions"),
         help_text=_("Comma-separated strand positions that pass through without splicing (e.g., '1,2,3')."),
     )
+
+    route_split = forms.ChoiceField(
+        required=False,
+        label=_("Route split"),
+        help_text=_(
+            "Where the closure sits on the cable's route. Leave empty to place it by the closure's location; "
+            "the segments past it go to the B-side cable."
+        ),
+    )
+
+    def __init__(self, *args, user, slack_loop, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["closure"].queryset = repair_closures(user)
+        for name in ("a_side_rear_ports", "b_side_rear_ports"):
+            self.fields[name].queryset = RearPort.objects.restrict(user, "view")
+        choices = route_choices(slack_loop.fiber_cable.cable_id)
+        if choices:
+            self.fields["route_split"].choices = add_blank_choice(choices)
+        else:
+            del self.fields["route_split"]
 
     def clean_express_strand_positions(self):
         value = self.cleaned_data.get("express_strand_positions", "")
