@@ -180,7 +180,7 @@ jobs:
           uv pip install -r /opt/netbox/requirements.txt
           uv pip install -e ".[dev,pathways]"
           if [ "${{ matrix.branching }}" = "true" ]; then
-            uv pip install netboxlabs-netbox-branching==1.2.4
+            uv pip install netboxlabs-netbox-branching==1.2.5
           fi
           # Activate the venv for all subsequent steps.
           echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
