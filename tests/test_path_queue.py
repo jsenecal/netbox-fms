@@ -15,11 +15,12 @@ from django.utils import timezone
 from netbox_fms.choices import PathAnalysisReasonChoices
 from netbox_fms.jobs import PathAnalysisJob
 from netbox_fms.models import FiberCableType, PathAnalysisQueue
-from netbox_fms.path_queue import enqueue_devices, relevant_device_ids, schedule_analysis
+from netbox_fms.path_queue import collecting, enqueue_devices, relevant_device_ids, schedule_analysis
 from netbox_fms.services import create_closure_cable
-from tests.conftest import make_closure_pair, make_front_port, make_strand_path
+from tests.conftest import changes_logged, make_closure_pair, make_front_port, make_strand_path
 
 CABLE = PathAnalysisReasonChoices.CABLE_CHANGED
+REPAIR = PathAnalysisReasonChoices.REPAIR
 
 
 class QueueCase(TestCase):
@@ -124,6 +125,46 @@ class TestBatching(QueueCase):
             with self.captureOnCommitCallbacks(execute=True):
                 enqueue_devices([self.dev_a.pk], CABLE)
         assert PathAnalysisQueue.objects.filter(device=self.dev_a).exists()
+
+
+class TestCollecting(QueueCase):
+    """One operation's enqueues collapse into one row per device, queued when the block ends."""
+
+    def rows(self):
+        return sorted(PathAnalysisQueue.objects.values_list("device_id", "reason"))
+
+    def test_block_queues_each_relevant_device_once_with_its_reason(self):
+        def operation():
+            with collecting(REPAIR):
+                enqueue_devices([self.dev_a.pk, self.bare.pk], CABLE)
+                with collecting(CABLE):
+                    enqueue_devices([self.dev_b.pk, self.dev_a.pk], PathAnalysisReasonChoices.SPLICE_CHANGED)
+                enqueue_devices([self.dev_a.pk, None], PathAnalysisReasonChoices.STRAND_CHANGED)
+
+        enqueue = self.flushed(operation)
+        assert self.rows() == sorted([(self.dev_a.pk, "repair"), (self.dev_b.pk, "repair")])
+        enqueue.assert_called_once()
+
+    def test_exception_queues_nothing_and_ends_the_collection(self):
+        def operation():
+            with self.assertRaises(RuntimeError), collecting(REPAIR):
+                enqueue_devices([self.dev_a.pk], CABLE)
+                raise RuntimeError("late failure")
+
+        self.flushed(operation)
+        assert self.rows() == []
+        self.flushed(lambda: enqueue_devices([self.dev_b.pk], CABLE))
+        assert self.rows() == [(self.dev_b.pk, "cable_changed")]
+
+    def test_writes_inside_the_block_are_still_change_logged(self):
+        def operation():
+            with collecting(REPAIR):
+                create_closure_cable(
+                    device_a=self.dev_a, device_b=self.bare, fiber_cable_type=FiberCableType.objects.get()
+                )
+
+        logged = changes_logged(operation)
+        assert {"cable", "frontport", "fiberstrand"} <= {model for model, _action in logged}
 
 
 class TestFilterShortcut(QueueCase):

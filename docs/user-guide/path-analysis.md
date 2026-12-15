@@ -134,6 +134,7 @@ once per window no matter how many changes arrive.
 | Closure cable entry changed                                         | The closure                         |
 | Fault created, changed, strands changed or deleted                  | Devices of the cable's terminations |
 | Bulk import or provisioning that bypasses per-object signals        | The devices written                 |
+| Slack-loop insertion into a closure (reason `repair`)               | Each device touched, once           |
 
 Only devices with a FiberCable connected, or that appear on a stored path,
 are queued. A device's last cable being removed still queues it.

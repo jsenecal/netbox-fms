@@ -180,6 +180,9 @@ The `approve_spliceplan` permission controls who can act as an approver. Users w
 - Approve a plan (pending_approval -> approved)
 - Reject a plan (pending_approval -> draft)
 - Reopen an approved plan (approved -> draft)
+- Apply an approved plan
+- Insert a slack loop into a closure, which makes splices live without a plan
+  (see [Inserting a Slack Loop into a Closure](fiber-cables.md#inserting-a-slack-loop-into-a-closure))
 
 Assign this permission to leads, network engineers, or anyone responsible for validating splice designs before they are applied to the network.
 

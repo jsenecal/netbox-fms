@@ -7,11 +7,17 @@ job ``path_analysis_window_seconds`` later. Later changes inside the window
 ride along with that run. Nothing is kept between transactions; if an
 unrelated non-robust on_commit callback raises mid-chain, the rest of the
 chain, our flush included, is skipped and the reconcile recovers those rows.
+
+An operation that writes thousands of plant rows in one go (a cable cut)
+wraps itself in ``collecting``: every enqueue made inside is gathered and
+the devices are queued once, with the operation's own reason.
 """
 
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from functools import partial
 
@@ -25,6 +31,9 @@ from .bulk import BATCH_SIZE
 from .models import PathAnalysisQueue
 
 logger = logging.getLogger(__name__)
+
+# The device ids gathered by the collecting() block in progress, if any.
+_collected: ContextVar[set | None] = ContextVar("fms_collected_devices", default=None)
 
 
 class _Batch:
@@ -104,8 +113,34 @@ def relevant_device_ids(device_ids):
     return with_fiber | device_ids_on_paths(ids - with_fiber)
 
 
+@contextmanager
+def collecting(reason):
+    """Collect every enqueue made inside the block and queue the devices once, with ``reason``.
+
+    The device ids are still taken when each change happens (a deleted
+    cable's terminations are gone afterwards); only the queue write waits.
+    A nested block joins the outer one. Nothing is queued when the block
+    raises. Change logging is untouched: the writers inside still send
+    their signals.
+    """
+    if _collected.get() is not None:
+        yield
+        return
+    device_ids = set()
+    token = _collected.set(device_ids)
+    try:
+        yield
+    finally:
+        _collected.reset(token)
+    enqueue_devices(device_ids, reason)
+
+
 def enqueue_devices(device_ids, reason):
     """Record a plant change on these devices for the next analysis run."""
+    collected = _collected.get()
+    if collected is not None:
+        collected.update(device_ids)
+        return
     rows = [(device_id, reason) for device_id in sorted({d for d in device_ids if d is not None})]
     if not rows:
         return

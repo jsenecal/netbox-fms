@@ -34,4 +34,5 @@ def test_analysis_reasons_cover_every_trigger():
         "fault_changed",
         "closure_entry_changed",
         "bulk_operation",
+        "repair",
     ]
