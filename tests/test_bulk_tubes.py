@@ -11,6 +11,7 @@ from netbox_fms.jobs import PathAnalysisJob
 from netbox_fms.models import BufferTubeTemplate, FiberCableType, PathAnalysisQueue, TubeAssignment
 from netbox_fms.services import create_closure_cable
 from tests.conftest import (
+    fms_plugins_config,
     is_indexed,
     make_infra,
     make_tray_module,
@@ -20,7 +21,7 @@ from tests.conftest import (
     saves_seen,
 )
 
-TRAY_LABELS = {"netbox_fms": {"front_port_label_template": "{% if tray %}{{ tray }}/{% endif %}F{{ strand }}"}}
+TRAY_LABELS = fms_plugins_config({"front_port_label_template": "{% if tray %}{{ tray }}/{% endif %}F{{ strand }}"})
 
 
 def dump_assignments(closure, far):

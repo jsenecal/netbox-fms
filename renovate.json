@@ -32,6 +32,12 @@
       "matchPackageNames": ["netbox-community/netbox"],
       "matchCurrentValue": "/^4\\.7\\./",
       "allowedVersions": "/^4\\.7\\./"
+    },
+    {
+      "description": "netbox-branching 1.2.x is the series for NetBox 4.7; a new minor tracks a new NetBox minor",
+      "matchDatasources": ["pypi"],
+      "matchPackageNames": ["netboxlabs-netbox-branching"],
+      "allowedVersions": "/^1\\.2\\./"
     }
   ],
   "customManagers": [
@@ -43,6 +49,13 @@
       ],
       "versioningTemplate": "semver",
       "extractVersionTemplate": "^v(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": ["netboxlabs-netbox-branching==(?<currentValue>[0-9][^\\s]*)"],
+      "depNameTemplate": "netboxlabs-netbox-branching",
+      "datasourceTemplate": "pypi"
     }
   ]
 }
