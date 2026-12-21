@@ -214,7 +214,7 @@ def route_legs(cable_id):
     follows_gap = {segment.pk for before, segment in pairwise(segments) if before.pk in after_gap}
     drawn = dict(
         Pathway.objects.filter(pk__in=[s.pathway_id for s in segments])
-        .annotate(drawn=Length("path"))
+        .annotate(drawn=Length(pathways_compat.pathway_geometry_field()))
         .values_list("pk", "drawn")
     )
     legs = []
