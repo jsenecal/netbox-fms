@@ -42,12 +42,13 @@ def _segment_features(user, located_at_status, bbox):
     from netbox_pathways.geo import LEAFLET_SRID, get_srid, linestring_to_coords
     from netbox_pathways.models import CableSegment, Pathway
 
-    pathways = Pathway.objects.restrict(user, "view").filter(path__isnull=False)
+    line = pathways_compat.pathway_geometry_field()
+    pathways = Pathway.objects.restrict(user, "view").filter(**{f"{line}__isnull": False})
     if bbox is not None:
         area = Polygon.from_bbox(bbox)
         area.srid = LEAFLET_SRID
         area.transform(get_srid())
-        pathways = pathways.filter(path__bboverlaps=area)
+        pathways = pathways.filter(**{f"{line}__bboverlaps": area})
     faults = (
         FiberFault.objects.open()
         .restrict(user, "view")
@@ -56,7 +57,7 @@ def _segment_features(user, located_at_status, bbox):
         .select_related("fiber_cable__cable", "fiber_cable__fiber_cable_type")
     )
     placed = [(fault, place_on_route(fault).pathway_pk) for fault in faults]
-    paths = dict(pathways.filter(pk__in={pk for _fault, pk in placed if pk}).values_list("pk", "path"))
+    paths = dict(pathways.filter(pk__in={pk for _fault, pk in placed if pk}).values_list("pk", line))
     return [_feature(fault, linestring_to_coords(paths[pk])) for fault, pk in placed if pk in paths]
 
 

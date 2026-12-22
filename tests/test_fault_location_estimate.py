@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from dcim.models import Cable, Device, Location
 from django.test import TestCase
-from netbox_pathways.models import CableSegment, DirectBuried, Structure
+from netbox_pathways.models import CableSegment, Structure
 
 from netbox_fms.choices import ConstructionChoices, FiberFaultLocatedAtStatusChoices
 from netbox_fms.fault_location import place_on_route, route_legs
@@ -15,10 +15,12 @@ from tests.conftest import (
     make_cable_between,
     make_front_port,
     make_infra,
+    make_pathway,
     make_provider_circuit,
     make_route,
     make_routed_fiber_cable,
     make_strand_path,
+    pathway_line,
 )
 
 
@@ -150,9 +152,12 @@ class TestFaultLocationEstimate(TestCase):
     def test_route_legs_measure_path_geometry_and_flag_gaps(self):
         cable = make_cable_between("G", self.d0, self.d2, 300)
         segments = make_route(cable, [100.0, 100.0, 100.0], set_length=False)
-        far = [Structure.objects.create(name=f"G-far-{n}", geometry=segments[0].pathway.path.centroid) for n in (1, 2)]
-        stray = DirectBuried.objects.create(
-            start_structure=far[0], end_structure=far[1], path=segments[1].pathway.path, length=50.0
+        far = [
+            Structure.objects.create(name=f"G-far-{n}", geometry=pathway_line(segments[0].pathway).centroid)
+            for n in (1, 2)
+        ]
+        stray = make_pathway(
+            pathway_line(segments[1].pathway), start_structure=far[0], end_structure=far[1], length=50.0
         )
         CableSegment.objects.filter(pk=segments[1].pk).update(pathway=stray)
         CableSegment.objects.filter(pk=segments[2].pk).update(pathway=None)
