@@ -10,16 +10,19 @@ from netbox.context_managers import event_tracking
 
 from netbox_fms.bulk import write_port_field
 from netbox_fms.choices import FiberCircuitStatusChoices
-from netbox_fms.models import BufferTubeTemplate, CableElementTemplate, FiberCableType, FiberCircuit
-from netbox_fms.services import create_closure_cable, link_cable_topology
+from netbox_fms.models import BufferTubeTemplate, CableElementTemplate, FiberCableType, FiberCircuit, SplicePlan
+from netbox_fms.repair import split_cable
+from netbox_fms.services import apply_diff, create_closure_cable, link_cable_topology
 from tests.conftest import (
     assign_strand_path,
     changes_logged,
     connect_tube_cable,
     is_indexed,
+    make_closure,
     make_closure_pair,
     make_mapped_rear_ports,
     make_strand_path,
+    superuser_client,
 )
 
 
@@ -102,3 +105,30 @@ class TestBulkWritesAreLogged(TestCase):
         assert [(b["active"], a["active"]) for model, _action, b, a in changes if model == "fibercircuitpath"] == [
             (True, False)
         ]
+
+    def updates_without_prechange(self, fn):
+        changes = self.logged(fn)
+        assert any(action == "update" for _model, action, _before, _after in changes)
+        return [model for model, action, before, _after in changes if action == "update" and not before]
+
+    def test_every_update_of_a_cable_logs_what_it_was_before(self):
+        """Reverting a branch writes that state back, and an empty one cannot be restored."""
+        # NetBox before 4.7.6 logs one such update itself for every new cable.
+        from_netbox = [
+            model
+            for model, action, before, _after in self.logged(lambda: Cable.objects.create(label="plain"))
+            if action == "update" and not before
+        ]
+        assert self.updates_without_prechange(self.create) == from_netbox
+        fiber_cable, closure = self.create(), make_closure("CHLC").closure
+        assert self.updates_without_prechange(lambda: split_cable(fiber_cable, closure)) == from_netbox
+
+    def test_every_update_of_a_plan_logs_what_it_was_before(self):
+        plan = SplicePlan.objects.create(closure=self.pair.dev_a, name="CHL plan", status="approved")
+        assert self.updates_without_prechange(lambda: apply_diff(plan)) == []
+
+        plan = SplicePlan.objects.create(closure=self.pair.dev_a, name="CHL draft")
+        client = superuser_client("chl-planner")
+        client.post(f"/plugins/fms/splice-plans/{plan.pk}/transition/", {"action": "submit"})
+        change = ObjectChange.objects.get(changed_object_type__model="spliceplan", changed_object_id=plan.pk)
+        assert (change.prechange_data or {}).get("status") == "draft"

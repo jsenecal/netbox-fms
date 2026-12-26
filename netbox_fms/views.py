@@ -1092,6 +1092,7 @@ class SplicePlanTransitionView(LoginRequiredMixin, View):
 
     def post(self, request, pk):
         plan = get_object_or_404(SplicePlan, pk=pk)
+        plan.snapshot()
         action = request.POST.get("action")
 
         if action == "submit":

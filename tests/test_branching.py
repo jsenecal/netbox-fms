@@ -8,12 +8,14 @@ import pytest
 from core.signals import clear_signal_history
 from dcim.models import Cable, CableTermination, Device, FrontPort, PortMapping, RearPort, Site
 from django.apps import apps
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import connections
 from django.db.models import ProtectedError
 from django.test import RequestFactory, TestCase, TransactionTestCase
 from netbox.context_managers import event_tracking
+from packaging.version import Version
 
 if not apps.is_installed("netbox_branching"):
     pytest.skip("netbox-branching is not installed", allow_module_level=True)
@@ -322,10 +324,21 @@ class TestGuardsLetReplayThrough(BranchTestCase):
         with pytest.raises(ProtectedError):
             here(self.route.patch).delete()
 
-    def test_a_revert_takes_back_a_cable_and_walks_a_plan_backwards(self):
+    @pytest.mark.skipif(
+        Version(settings.RELEASE.version) < Version("4.7.6"),
+        reason="NetBox before 4.7.6 logs a new cable in a way netbox-branching cannot revert, with or without fms",
+    )
+    def test_a_revert_takes_back_a_cable(self):
         before = plant_rows()
         with self.in_branch():
             create_closure_cable(device_a=self.x, device_b=self.gone_in_main, fiber_cable_type=self.fc.fiber_cable_type)
+        self.merge()
+        assert differences(plant_rows(), before)
+        self.branch.revert(self.user)
+        assert not differences(plant_rows(), before)
+
+    def test_a_revert_walks_a_plan_backwards(self):
+        before = plant_rows()
         with self.in_branch():
             plan = SplicePlan.objects.create(closure=self.cut_into, name="BRP plan")
         with self.in_branch():

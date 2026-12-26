@@ -66,6 +66,10 @@ main to plant that an open branch has already deleted, the merge still deletes
 the plant and the circuit shows as broken in main. Sync a branch and review
 its deletes before merging it.
 
+Use NetBox 4.7.6 or later if you want to revert merged branches. Before it,
+NetBox logs a new cable without its earlier state, so a branch that added one
+cannot be reverted, with or without this plugin.
+
 NetBox itself cannot always revert a merged branch that deleted something
 other objects refer to. A deleted cable is the common case, with or without
 this plugin. Restore such plant by hand, or review the deletes before merging.

@@ -890,6 +890,7 @@ def create_closure_cable(*, device_a, device_b, fiber_cable_type, port_type="spl
     provisioned_a = _provision_device_ports(fc, device_a, port_type, "front_port_a", warnings, notify)
     provisioned_b = _provision_device_ports(fc, device_b, port_type, "front_port_b", warnings, notify)
 
+    cable.snapshot()
     cable.a_terminations = [rp for _, rp, _ in provisioned_a]
     cable.b_terminations = [rp for _, rp, _ in provisioned_b]
     cable.full_clean()
@@ -1278,6 +1279,7 @@ def import_live_state(plan):
 
     SplicePlanEntry.objects.bulk_create(entries)
     announce(SplicePlanEntry, entries)
+    plan.snapshot()
     plan.diff_stale = True
     plan.save(update_fields=["diff_stale"])
     return {
@@ -1528,6 +1530,7 @@ def apply_diff(plan):
         added = len(create_splices(plan.closure, [SpliceSpec(a, b) for a, b in sorted(all_adds)]))
 
         # Archive the applied plan so it becomes a read-only historical record
+        plan.snapshot()
         plan.status = SplicePlanStatusChoices.ARCHIVED
         plan.cached_diff = None
         plan.diff_stale = True

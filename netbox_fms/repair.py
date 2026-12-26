@@ -240,6 +240,7 @@ def tail_piece(fiber_cable, closure, far, *, rear_ports=None, length=None, **mar
         )
         closure_rear_ports = _closure_end(new_fc, closure, "front_port_a", rear_ports)
         _link_strands(new_fc, "front_port_b", far.front_port_ids)
+        new_cable.snapshot()
         new_cable.a_terminations = closure_rear_ports
         _terminate(new_cable, "B", far.rear_ports)
 
