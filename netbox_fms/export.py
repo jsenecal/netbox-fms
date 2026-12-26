@@ -99,7 +99,7 @@ def _add_page(mxfile, name, header_text, tray_id, ports, page_diff):
     port_ids = [port.pk for port in ports]
     colors = {}
     for strand in FiberStrand.objects.landed_on(port_ids):
-        colors[strand.front_port_a_id] = colors[strand.front_port_b_id] = strand.color
+        colors[strand.front_port_a_id] = colors[strand.front_port_b_id] = strand.color or NO_STRAND_COLOR
 
     slots = _arrange(port_ids, [pair for pairs in page_diff.values() for pair in pairs])
     cells = {}

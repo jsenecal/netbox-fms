@@ -167,6 +167,16 @@ class TestDrawioSheet(TestCase):
         for port, color in zip(self.rig.ports[:4], colors * 2, strict=True):
             assert f"fillColor=#{color}" in styles[port.name]
 
+    def test_a_strand_without_a_color_is_drawn_like_a_port_without_a_strand(self):
+        fct = FiberCableType.objects.create(
+            manufacturer=self.rig.mfr, model="DIO-1F", strand_count=1, construction="tight_buffer"
+        )
+        cable = FiberCable.objects.create(cable=Cable.objects.create(), fiber_cable_type=fct)
+        land_strands(cable, self.rig.ports[:1])
+        cable.fiber_strands.update(color="")
+        styles = {c.get("value"): c.get("style") for c in self.page(self.tray).values()}
+        assert styles[self.rig.ports[0].name] == styles[self.rig.ports[1].name]
+
     def test_a_closure_without_trays_gives_an_empty_page(self):
         bare = SplicePlan.objects.create(
             closure=Device.objects.create(
