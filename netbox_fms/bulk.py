@@ -19,9 +19,11 @@ what the receivers would have done that still matters: the search cache for
 the new objects, the staleness of the closure's splice plans, the move of a
 tube's ports onto its tray with the labels that follow, and (for port
 provisioning, in services) the device's port counters. What quiet mode does
-not do: notify users subscribed to a changed port, tell netbox-wdm about
-ports created on a WDM node, or attach netbox-oss service components. A
-receiver that is connected later will not hear quiet-mode writes either.
+not do: write change-log entries, notify users subscribed to a changed port,
+tell netbox-wdm about ports created on a WDM node, or attach netbox-oss
+service components. A receiver that is connected later will not hear
+quiet-mode writes either. Do not use it inside a netbox-branching branch: a
+merge replays the change log, so rows written quietly never reach main.
 
 A writer validates its whole batch before the first write and raises
 ValidationError naming every offender, so a rejected batch writes nothing.
@@ -105,6 +107,42 @@ def announce(model, instances, *, created=True) -> None:
         post_save.send(
             sender=model, instance=instance, created=created, raw=False, using=instance._state.db, update_fields=None
         )
+
+
+def snapshot_all(model, instances) -> None:
+    """Snapshot objects a bulk update is about to change, so announcing them logs what they were before."""
+    if not instances:
+        return
+    prefetch_related_objects(instances, *(field.name for field in model._meta.many_to_many))
+    for instance in instances:
+        instance.snapshot()
+
+
+def change_logged(obj, **fields) -> None:
+    """Set fields on a change-logged object and save it."""
+    obj.snapshot()
+    for name, value in fields.items():
+        setattr(obj, name, value)
+    obj.save()
+
+
+@cached_lookups()
+def write_port_field(changes, field, *, notify=True) -> None:
+    """Write one field on a mixed FrontPort/RearPort set, given as ``[(port, value)]``, one bulk update per model."""
+    by_model: dict[type, list] = {}
+    for port, value in changes:
+        by_model.setdefault(type(port), []).append((port, value))
+    for model, group in by_model.items():
+        ports = [port for port, _value in group]
+        if notify:
+            snapshot_all(model, ports)
+        for port, value in group:
+            setattr(port, field, value)
+        model.objects.bulk_update(ports, [field], batch_size=BATCH_SIZE)
+        if notify:
+            announce(model, ports, created=False)
+        else:
+            search_backend.cache(ports)
 
 
 def _check_splices(closure, specs) -> dict:
@@ -353,7 +391,7 @@ def assign_tubes(closure, assignments, *, notify=True) -> list[TubeAssignment]:
     now = timezone.now()
     for tray_id, port_ids in by_tray.items():
         FrontPort.objects.filter(pk__in=port_ids).exclude(module_id=tray_id).update(module_id=tray_id, last_updated=now)
-    relabel_tray_labels({tube.fiber_cable for tube in tubes.values()})
+    relabel_tray_labels({tube.fiber_cable for tube in tubes.values()}, notify=False)
     mark_plans_stale([closure.pk])
     enqueue_devices([closure.pk], PathAnalysisReasonChoices.BULK_OPERATION)
     return rows

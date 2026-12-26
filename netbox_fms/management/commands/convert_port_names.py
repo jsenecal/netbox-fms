@@ -16,8 +16,7 @@ rather than half-renamed. A cable whose template names fail the pre-check
 gets pk-grammar names instead, and the reason is reported.
 """
 
-from django.db import transaction
-
+from netbox_fms.branching_compat import atomic
 from netbox_fms.services import apply_port_names, plan_port_names
 
 from ._fibercable_walk import FiberCableWalkCommand
@@ -46,5 +45,5 @@ class Command(FiberCableWalkCommand):
         for port, new_name in renames:
             self.stdout.write(f"{type(port).__name__} {port.pk}: name {port.name!r} -> {new_name!r}")
         if renames and not dry_run:
-            with transaction.atomic():
+            with atomic():
                 apply_port_names(renames)

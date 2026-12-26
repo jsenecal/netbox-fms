@@ -9,10 +9,10 @@ Labels carry no uniqueness constraint, so unlike port names there is no
 collision to guard against before writing.
 """
 
-from django.db import transaction
-
 from netbox_fms import naming
-from netbox_fms.signals import _render_cable_port_labels, _stage_label_changes, _write_label_changes
+from netbox_fms.branching_compat import atomic
+from netbox_fms.bulk import write_port_field
+from netbox_fms.signals import _label_changes, _render_cable_port_labels
 
 from ._fibercable_walk import FiberCableWalkCommand
 
@@ -22,12 +22,12 @@ class Command(FiberCableWalkCommand):
 
     def _process_cable(self, fc, dry_run):
         try:
-            staged = _stage_label_changes(_render_cable_port_labels(fc))
+            changes = _label_changes(_render_cable_port_labels(fc))
         except naming.NamingError as exc:
             self.stderr.write(f"{fc}: label template failed: {exc}")
             return
-        for port, old_label in staged:
-            self.stdout.write(f"{type(port).__name__} {port.pk}: label {old_label!r} -> {port.label!r}")
-        if staged and not dry_run:
-            with transaction.atomic():
-                _write_label_changes(staged)
+        for port, label in changes:
+            self.stdout.write(f"{type(port).__name__} {port.pk}: label {port.label!r} -> {label!r}")
+        if changes and not dry_run:
+            with atomic():
+                write_port_field(changes, "label")

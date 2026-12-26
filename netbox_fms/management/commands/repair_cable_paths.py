@@ -1,8 +1,8 @@
 """Retrace NetBox cable paths that earlier splice-plan applies left dead-ended at a closure."""
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
 
+from netbox_fms.branching_compat import atomic
 from netbox_fms.bulk import rebuild_paths_through, stale_cable_paths
 
 
@@ -24,6 +24,6 @@ class Command(BaseCommand):
         if dry_run:
             self.stdout.write(f"Would rebuild {summary}.")
             return
-        with transaction.atomic():
+        with atomic():
             rebuild_paths_through(ports)
         self.stdout.write(self.style.SUCCESS(f"Rebuilt {summary}."))
