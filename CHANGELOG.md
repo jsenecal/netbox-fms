@@ -145,6 +145,16 @@ python manage.py reconcile_fiber_paths
   recovery the guide prescribes for a lost path never produced a "cleared"
   event (#224).
 
+- Pending Changes and Pending Work now show splice plan entries that were
+  created, edited, moved or deleted outside the visual editor, and splices
+  whose ports changed tray or sit outside any tray. (#270)
+
+- Viewing a splice plan no longer adds an entry to its change log. (#277)
+
+- The draw.io export now shows the splices: lines are drawn between two columns
+  of facing fibers, splices between two trays are no longer dropped, and fibers
+  landed by their B end are colored. (#271)
+
 - Slack-loop popups and sidebar titles on the netbox-pathways map were blank:
   the layer labelled features by a `name` that `SlackLoop` did not have. Loops
   now expose a read-only `name` matching their display string (#100).

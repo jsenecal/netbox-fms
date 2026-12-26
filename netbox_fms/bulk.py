@@ -322,7 +322,7 @@ def assign_tubes(closure, assignments, *, notify=True) -> list[TubeAssignment]:
     from .choices import PathAnalysisReasonChoices
     from .models import TubeAssignment
     from .path_queue import enqueue_devices
-    from .signals import relabel_tray_labels
+    from .signals import mark_plans_stale, relabel_tray_labels
 
     specs = list(assignments)
     if not specs:
@@ -354,5 +354,6 @@ def assign_tubes(closure, assignments, *, notify=True) -> list[TubeAssignment]:
     for tray_id, port_ids in by_tray.items():
         FrontPort.objects.filter(pk__in=port_ids).exclude(module_id=tray_id).update(module_id=tray_id, last_updated=now)
     relabel_tray_labels({tube.fiber_cable for tube in tubes.values()})
+    mark_plans_stale([closure.pk])
     enqueue_devices([closure.pk], PathAnalysisReasonChoices.BULK_OPERATION)
     return rows

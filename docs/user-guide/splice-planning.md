@@ -294,6 +294,8 @@ The `compute_diff()` method compares the planned splice state against the actual
 
 Running a diff before applying provides a clear summary of what will change, reducing the risk of unintended modifications. The diff is visible on both the plan detail page and the closure's Pending Work tab.
 
+The computed diff is cached on the plan and refreshed whenever a plan entry, a splice or a port's tray changes, no matter whether the change was made in the visual editor, a form or the REST API. Viewing a plan never adds an entry to its change log.
+
 The diff considers **every front port of the closure**, not only tray-mounted ones. Splices whose ports sit at device level -- their buffer tube is not assigned to any tray -- are grouped under a distinct **Unassigned tubes** bucket instead of a tray. Pending Work, the apply confirmation, and the draw.io export render this bucket as a warning group, so an operator can see the plan is physically under-specified before applying; the splices themselves are still created and removed like any other (a jumper between two front ports needs no tray). In the diff API payload the bucket appears under the key `0`, which no real tray can occupy.
 
 Bootstrapping a plan from the closure's live state -- done automatically when a plan is created, and available on demand via import-from-device -- anchors each imported entry on a tray-mounted port. The import is an idempotent sync: pairs the plan's entries already cover are skipped, so running it on a seeded plan only picks up live splices the plan does not know about yet (for example, splices made out-of-band after the plan was created). Live splices whose ports both sit at device level cannot become entries -- an entry requires a tray -- so the import skips them and reports the skipped count. Pairs touching a fiber already claimed by another active plan are also skipped and reported separately, since fiber exclusivity reserves them for that plan.
@@ -330,7 +332,8 @@ Ghost lines allow a planner to see the full fiber utilization picture for the cl
 The `generate_drawio()` function creates an mxGraph XML file suitable for opening in draw.io or diagrams.net. The export includes:
 
 - **Per-tray pages** -- each splice tray in the closure is rendered as a separate page in the diagram. Splices on tubes not assigned to any tray get their own **Unassigned tubes** page, flagged as an inconsistency in its header.
-- **EIA-598 color coding** -- fiber strands are drawn using their standard EIA-598 color assignments for easy visual identification.
-- **Diff annotations** -- fibers and splices are annotated to indicate whether they are added, removed, or unchanged relative to the current configuration.
+- **Two columns** -- spliced fibers face each other with a line between them; the tray's unspliced fibers are listed below. A splice between two trays is drawn on both pages, and the fiber on the other tray is labeled with that tray.
+- **Strand colors** -- each fiber is filled with the color stored on its strand, at either end of the cable. A port without a strand is grey.
+- **Diff annotations** -- a dashed green line is a splice to add, a dashed red line a splice to remove, and a solid black line a splice that is already in place.
 
 The exported file can be shared with field technicians, attached to work orders, or archived alongside the splice plan for documentation purposes.

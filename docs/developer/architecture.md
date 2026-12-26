@@ -252,6 +252,8 @@ builds the display hops of the trace view from a stored path
   splice tray becomes a separate page/tab in the diagram. Fibers are colored using
   each strand's stored color (assigned from the cable type's color scheme), and
   diff annotations (add/remove/unchanged) are applied to splice connections.
+  Ports are laid out in two columns with spliced ports facing each other, and a
+  splice between two trays is drawn on the page of each.
 
 ### `constants.py` -- Fiber color schemes
 
@@ -287,13 +289,19 @@ trunk cables.
 
 Registered via `connect_signals()` in `PluginConfig.ready()`.
 
-- **`cable_post_save`** -- On `dcim.Cable` save, checks whether the cable
-  terminates on `FrontPort` instances belonging to a closure with a `SplicePlan`.
-  If so, marks the plan's diff as stale (`diff_stale=True`) so it will be
-  recomputed on next access. Also renames ports via `_rename_ports_for_cable()`
-  when a cable is linked to a `FiberCable`.
-- **`cable_pre_delete`** -- Same invalidation logic, but on `pre_delete` (before
-  cascade removes the termination records needed for the device lookup).
+- **Plan diff cache** -- `SplicePlan.cached_diff` is recomputed on next access
+  once `diff_stale` is set. It is set by every write of a `SplicePlanEntry`, by a
+  `CableTermination` added to or removed from the closure, by a saved
+  `FrontPort` of the closure (its tray decides the group a splice is listed
+  under) and by a full save of the plan. Code that writes those rows in bulk
+  calls `mark_plans_stale()` or `SplicePlan.objects.mark_stale()` once itself
+  instead of relying on these signals. Both cache fields are derived data:
+  they are written without a change-log entry and left out of the plan's change
+  records.
+- **`cable_post_save`** -- On `dcim.Cable` save, re-renders the labels of the
+  cable's provisioned ports and queues its ends for path analysis.
+- **`cable_pre_delete`** -- Queues the cable's ends on `pre_delete`, before the
+  cascade removes the termination records needed for the device lookup.
 - **`portmapping_pre_save`** / **`portmapping_pre_delete`** -- Block external
   changes to FMS-managed `PortMapping` rows, preventing out-of-band edits that
   would bypass splice plan enforcement. A mapping is FMS-managed when a
