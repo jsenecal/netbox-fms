@@ -15,6 +15,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 
 from . import pathways_compat
+from .bulk import change_logged
 from .fault_location import (
     boundaries_touching,
     dcim_length_m,
@@ -118,14 +119,6 @@ def fault_side(fault, cuts, a_device_id, b_device_id):
         if side != UNKNOWN:
             return side
     return {a_device_id: A, b_device_id: B}.get(fault.located_at_id, UNKNOWN)
-
-
-def change_logged(obj, **fields):
-    """Set fields on a change-logged object and save it."""
-    obj.snapshot()
-    for name, value in fields.items():
-        setattr(obj, name, value)
-    obj.save()
 
 
 def move_fault(fault, piece, start):

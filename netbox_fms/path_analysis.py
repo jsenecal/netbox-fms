@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 from netbox.plugins import get_plugin_config
 
+from .branching_compat import paths_awaited_by_branches
 from .bulk import BATCH_SIZE
 from .choices import AssignmentBrokenReasonChoices
 from .models import (
@@ -181,7 +182,7 @@ def _oriented(chain, refs):
     return chain
 
 
-def write_results(chains, stored_paths, *, computed_at):
+def write_results(chains, stored_paths, *, computed_at, evaluate_unchanged=False):
     """Store chains as paths: rewrite in place, split on cuts, create the new, drop the lost.
 
     ``stored_paths`` are the paths in scope with their hops and via cables
@@ -193,6 +194,10 @@ def write_results(chains, stored_paths, *, computed_at):
     (a jumper re-made between the same ports, or a path stored before the
     via-cable index existed) gets its via rows replaced and nothing else:
     it is not evaluated, so no assignment moves.
+
+    ``evaluate_unchanged`` also checks the assignments of the paths that did
+    not change, for assignments that did not come from this database: one
+    merged from a branch may hold hops the path has since lost.
     """
     stats = AnalysisStats()
     stored = {path.pk: path for path in stored_paths}
@@ -252,17 +257,22 @@ def write_results(chains, stored_paths, *, computed_at):
     )
     stats.paths_updated = len(rewritten)
     stats.paths_created = len(created)
-    evaluate_assignments([path for path, _chain in rewritten] + kept, stats)
+    evaluated = [path for path, _chain in rewritten] + kept
+    if evaluate_unchanged:
+        evaluated += unchanged
+    evaluate_assignments(evaluated, stats)
     return stats
 
 
 def _drop_lost(lost):
     """Delete lost paths nothing references; keep assigned ones as hop-less rows. Returns (deleted, kept).
 
+    An assignment waiting in an unmerged branch counts as well: without its path it could not be merged.
     A kept row crosses no fiber, so it crosses no fault either: its defect flag is cleared and its
     assignment reads as lost rather than faulted.
     """
     referenced = set(FiberCircuitPath.objects.filter(strand_path__in=lost).values_list("strand_path_id", flat=True))
+    referenced |= paths_awaited_by_branches(path.pk for path in lost)
     kept = [path for path in lost if path.pk in referenced]
     FiberStrandPath.objects.filter(pk__in=[path.pk for path in lost if path.pk not in referenced]).delete()
     FiberStrandPathHop.objects.filter(path__in=kept).delete()
@@ -378,17 +388,23 @@ def run_reconcile():
 
     Queue rows created before the start are superseded by this run; rows
     inserted meanwhile keep their own scheduled job. Authorizations older
-    than one reconcile cycle were never consumed and are dropped.
+    than one reconcile cycle were never consumed and are dropped; one that a
+    branch merge brings in meanwhile may be as old and is left for the next
+    run, which sees the change it belongs to.
     """
     started = timezone.now()
+    cycle = timedelta(minutes=get_plugin_config("netbox_fms", "path_reconcile_interval_minutes"))
+    expired = list(RouteChangeAuthorization.objects.filter(created__lt=started - cycle).values_list("pk", flat=True))
     plant = load_plant(None)
     stats = write_results(
-        walk_all(plant), FiberStrandPath.objects.prefetch_related(*PATH_PREFETCH), computed_at=started
+        walk_all(plant),
+        FiberStrandPath.objects.prefetch_related(*PATH_PREFETCH),
+        computed_at=started,
+        evaluate_unchanged=True,
     )
     replace_anomalies(plant.anomalies)
     PathAnalysisQueue.objects.filter(created__lt=started).delete()
-    cycle = timedelta(minutes=get_plugin_config("netbox_fms", "path_reconcile_interval_minutes"))
-    RouteChangeAuthorization.objects.filter(created__lt=started - cycle).delete()
+    RouteChangeAuthorization.objects.filter(pk__in=expired).delete()
     stats.devices = len(plant.device_ids)
     return stats
 

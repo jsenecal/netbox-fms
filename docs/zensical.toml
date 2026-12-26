@@ -25,6 +25,7 @@ nav = [
     { "Path Analysis" = "user-guide/path-analysis.md" },
     { "Fiber Faults" = "user-guide/fiber-faults.md" },
     { "Device Fiber Overview" = "user-guide/device-fiber-overview.md" },
+    { "Working in Branches" = "user-guide/branching.md" },
   ] },
   { "Developer" = [
     { "Architecture" = "developer/architecture.md" },

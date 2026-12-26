@@ -23,10 +23,11 @@ from functools import partial
 
 from core.choices import JobStatusChoices
 from dcim.models import CableTermination
-from django.db import transaction
+from django.db import router, transaction
 from django.utils import timezone
 from netbox.plugins import get_plugin_config
 
+from .branching_compat import branch_is_active
 from .bulk import BATCH_SIZE
 from .models import PathAnalysisQueue
 
@@ -136,7 +137,13 @@ def collecting(reason):
 
 
 def enqueue_devices(device_ids, reason):
-    """Record a plant change on these devices for the next analysis run."""
+    """Record a plant change on these devices for the next analysis run.
+
+    Nothing is recorded inside a branch: the analysis reads main, which does
+    not have the change yet. The merge replays it there and queues it then.
+    """
+    if branch_is_active():
+        return
     collected = _collected.get()
     if collected is not None:
         collected.update(device_ids)
@@ -144,7 +151,7 @@ def enqueue_devices(device_ids, reason):
     rows = [(device_id, reason) for device_id in sorted({d for d in device_ids if d is not None})]
     if not rows:
         return
-    connection = transaction.get_connection()
+    connection = transaction.get_connection(router.db_for_write(PathAnalysisQueue))
     batch = _live_batch(connection)
     transaction.on_commit(partial(batch.commit, rows), using=connection.alias)
     if connection.in_atomic_block:

@@ -14,9 +14,10 @@ from itertools import pairwise
 from dcim.models import Cable, Device, PortMapping
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
+from django.db.models import prefetch_related_objects
 from django.shortcuts import get_object_or_404
 
+from .branching_compat import atomic, branch_is_active
 from .choices import FiberCircuitStatusChoices, PathCompletenessChoices
 from .models import (
     FiberCircuit,
@@ -50,6 +51,8 @@ def _assignment_errors(circuit, paths, allow_incomplete):
             errors.append(f"{path} is already assigned to a circuit.")
         if path.is_defective:
             errors.append(f"{path} crosses a faulted strand or cable.")
+        if plant_is_gone(path):
+            errors.append(f"{path} crosses a strand or cable that was deleted in this branch.")
         if path.completeness != PathCompletenessChoices.TERMINATED_TERMINATED and not allow_incomplete:
             errors.append(f"{path} is not terminated at both ends; allow incomplete paths to assign it.")
     return errors
@@ -64,7 +67,7 @@ def assign_paths(circuit, strand_paths, *, allow_incomplete=False):
     is incomplete without ``allow_incomplete``.
     """
     paths = list(strand_paths)
-    with transaction.atomic():
+    with atomic():
         circuit = FiberCircuit.objects.select_for_update().get(pk=circuit.pk)
         # Two circuits racing for one path must queue on its row here, not collide on the unique index below.
         list(FiberStrandPath.objects.select_for_update().filter(pk__in=[p.pk for p in paths]).order_by("pk"))
@@ -103,7 +106,7 @@ def acknowledgeable_assignments(circuit):
 
 def acknowledge_route(circuit):
     """Accept the current hops of every acknowledgeable assignment of the circuit; returns how many."""
-    with transaction.atomic():
+    with atomic():
         accepted = list(acknowledgeable_assignments(circuit).select_related("strand_path"))
         for assignment in accepted:
             accept_current_hops(assignment)
@@ -148,7 +151,7 @@ def assign_paths_for(user, circuit, strand_paths, *, allow_incomplete=False):
     The caller has already resolved the circuit through its change permission.
     """
     require_assign_permission(user)
-    with transaction.atomic():
+    with atomic():
         assignments = assign_paths(circuit, strand_paths, allow_incomplete=allow_incomplete)
         allowed = FiberCircuitPath.objects.restrict(user, "add").filter(pk__in=[a.pk for a in assignments])
         if allowed.count() != len(assignments):
@@ -193,20 +196,38 @@ def _as_ids(objects):
     return {obj if isinstance(obj, int) else obj.pk for obj in objects}
 
 
+def plant_is_gone(path):
+    """Whether the active branch deleted a strand or a cable this path (one of main's) runs over."""
+    if not branch_is_active():
+        return False
+    prefetch_related_objects([path], "hops__strand", "hops__cable")
+    return any(
+        (hop.strand_id and hop.strand is None) or (hop.cable_id and hop.cable is None) for hop in path.hops.all()
+    )
+
+
+def _unassigned_paths():
+    """Fiber paths without an active assignment, by the assignments of the active branch or of main."""
+    if branch_is_active():
+        # Paths are main's rows and assignments the branch's own, so one query cannot compare them.
+        assigned = FiberCircuitPath.objects.filter(active=True).values_list("strand_path_id", flat=True)
+        return FiberStrandPath.objects.exclude(pk__in=list(assigned))
+    return FiberStrandPath.objects.exclude(assignments__active=True)
+
+
 def _candidate_paths(circuit_status, allow_incomplete):
-    queryset = FiberStrandPath.objects.filter(is_defective=False).exclude(assignments__active=True)
+    queryset = _unassigned_paths().filter(is_defective=False)
     if not allow_incomplete:
         queryset = queryset.filter(completeness=PathCompletenessChoices.TERMINATED_TERMINATED)
     if circuit_status != FiberCircuitStatusChoices.PLANNED:
         queryset = queryset.filter(is_proposed=False)
-    return list(
-        queryset.select_related("end_a_port", "end_b_port").prefetch_related(
-            "hops__strand__front_port_a",
-            "hops__strand__front_port_b",
-            "hops__strand__fiber_cable",
-            "hops__cable__terminations",
-        )
+    paths = queryset.select_related("end_a_port", "end_b_port").prefetch_related(
+        "hops__strand__front_port_a",
+        "hops__strand__front_port_b",
+        "hops__strand__fiber_cable",
+        "hops__cable__terminations",
     )
+    return [path for path in paths if not plant_is_gone(path)]
 
 
 def path_hop_ends(path):

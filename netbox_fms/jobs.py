@@ -6,13 +6,14 @@ import uuid
 from contextlib import contextmanager
 
 from django.contrib.auth import get_user_model
-from django.db import DEFAULT_DB_ALIAS, transaction
+from django.db import DEFAULT_DB_ALIAS
 from django.http import QueryDict
 from django.utils.datastructures import MultiValueDict
 from netbox.jobs import JobRunner
 from netbox.plugins import get_plugin_config
 from utilities.request import NetBoxFakeRequest, apply_request_processors
 
+from .branching_compat import atomic, branch_touches_plant
 from .models import FiberCircuitPath, PathAnalysisQueue
 from .path_analysis import analyze_devices, run_reconcile, try_analysis_lock
 from .path_queue import schedule_analysis
@@ -65,7 +66,7 @@ class PathReconcileJob(JobRunner):
         name = "Fiber path reconcile"
 
     def run(self, *args, **kwargs):
-        with analysis_request(self.job.user), transaction.atomic():
+        with analysis_request(self.job.user), atomic():
             if not try_analysis_lock():
                 self.logger.warning("Another fiber path analysis holds the lock; skipping this reconcile")
                 return
@@ -87,7 +88,7 @@ class PathAnalysisJob(JobRunner):
 
     def run(self, *args, **kwargs):
         started = time.monotonic()
-        with analysis_request(self.job.user), transaction.atomic():
+        with analysis_request(self.job.user), atomic():
             if not try_analysis_lock():
                 self.logger.info("Another fiber path analysis holds the lock; rescheduling one window later")
                 schedule_analysis()
@@ -130,12 +131,30 @@ def seed_via_cables_after_migrate(sender, using=DEFAULT_DB_ALIAS, plan=None, **k
     applied = {(m.app_label, m.name) for m, backwards in plan or () if not backwards}
     if VIA_CABLE_INDEX_MIGRATION not in applied or not FiberCircuitPath.objects.exists():
         return
+    _enqueue_reconcile(
+        "Could not enqueue the fiber path reconcile that fills the via-cable index; patch cords and "
+        "splice jumpers on assigned routes stay unprotected until it runs. Run "
+        "'manage.py reconcile_fiber_paths' to fill it now."
+    )
+
+
+def reconcile_after_replay(sender, branch, **kwargs):
+    """Enqueue one reconcile after a branch that touched the plant was merged into main or reverted.
+
+    The replayed changes queue their devices like any other change, but an
+    assignment made in the branch is a snapshot of the path as it was then;
+    when main changed the path since, only the reconcile notices.
+    """
+    if branch_touches_plant(branch):
+        _enqueue_reconcile(
+            "Could not enqueue the fiber path reconcile after the replay of a branch. Run "
+            "'manage.py reconcile_fiber_paths' to check the circuits it assigned."
+        )
+
+
+def _enqueue_reconcile(warning):
+    """Best effort: a failure (no Redis, say) is logged with ``warning`` and never fails what already happened."""
     try:
         PathReconcileJob.enqueue()
     except Exception:
-        logger.warning(
-            "Could not enqueue the fiber path reconcile that fills the via-cable index; patch cords and "
-            "splice jumpers on assigned routes stay unprotected until it runs. Run "
-            "'manage.py reconcile_fiber_paths' to fill it now.",
-            exc_info=True,
-        )
+        logger.warning(warning, exc_info=True)

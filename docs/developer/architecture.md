@@ -184,6 +184,30 @@ modules.
 - **`propose_port_mapping()`** -- Builds a position-based mapping from strand
   positions to `FrontPort` instances for confirmation before linking.
 
+### `branching_compat.py` -- netbox-branching support
+
+`atomic()` replaces `transaction.atomic()` everywhere in the plugin. Inside a
+branch the plant is written on the branch's own connection, so a plain
+`transaction.atomic()` would guard only main; the helper opens both.
+`branch_is_active()` tells whether the current work happens in a branch, and
+`replaying()` whether a sync, merge or revert is running: receivers and
+`clean()` methods that judge a user's action, or an object against neighbours a
+replay has yet to restore, stand down while it is.
+
+The path analysis tables exist in main only. `on_main()` and `ReadsMainMixin`
+make code or a view read main while a branch is active, and the foreign keys of
+those tables to plant are `DO_NOTHING` in Django with `ON DELETE CASCADE` or
+`SET NULL` in the database: a cascade run by Django from a branch would reach
+main's rows. A new foreign key from an analysis table to plant needs the same
+treatment, see the migration that converted them.
+
+After a merge or revert every splice plan is flagged for a fresh diff and a full
+reconcile is scheduled, both connected by `connect_replay_signals()`.
+
+A bulk write must be announced (`bulk.announce()`, after `bulk.snapshot_all()`
+for an update) so it reaches the change log: a branch merge replays that log
+and nothing else.
+
 ### `path_graph.py` -- Graph loader and walker
 
 Bulk-loads the affected plant region (cable terminations, port mappings,

@@ -134,6 +134,26 @@ python manage.py reconcile_fiber_paths
   (the field moved from `path` when pathway types became one tree-backed
   model). fms now reads whichever field the installed netbox-pathways uses.
 
+- Assigning paths, linking cables and other multi-step operations work inside a
+  netbox-branching branch and roll back completely when they fail there. (#274)
+
+- Strands, cable elements, port names and labels, cable profiles, connector
+  numbers and splice plan entries written in bulk are recorded in the change
+  log, so a netbox-branching merge carries them to main. (#275)
+
+- Merging or syncing a netbox-branching branch no longer fails on FMS-managed
+  port mappings or on deleted plant that carries a circuit, and route change
+  authorizations are merged with the branch. Merge open branches before
+  upgrading. (#276)
+
+- Deleting plant inside a netbox-branching branch no longer empties main's
+  fiber path index. Path analysis and broken-circuit detection apply to main
+  only, circuit protection follows the assignments of the branch, and a merge
+  or revert schedules a full reconcile. (#273)
+
+- Splice plan diffs are refreshed after a netbox-branching merge or revert.
+  (#277)
+
 - A fault's location mark is checked against the cable's sheath marks only
   when the mark is new or changed. A fault whose mark fell outside marks that
   were shortened later could no longer be saved, not even to resolve it

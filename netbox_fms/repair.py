@@ -14,18 +14,17 @@ from dcim.choices import CableLengthUnitChoices
 from dcim.models import Cable, CableTermination, Device, RearPort
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 
 from .assignment import authorize_route_change
-from .bulk import BATCH_SIZE, SpliceSpec, announce, create_splices
+from .branching_compat import atomic
+from .bulk import BATCH_SIZE, SpliceSpec, announce, change_logged, create_splices, snapshot_all
 from .choices import PathAnalysisReasonChoices, SplicePlanStatusChoices
 from .models import ClosureCableEntry, FiberCable, FiberStrand, SplicePlan, SplicePlanEntry, TubeAssignment
 from .path_queue import collecting
 from .repair_place import (
     Cuts,
-    change_logged,
     cut_position,
     device_nodes,
     length_after,
@@ -148,6 +147,7 @@ def _given_rear_port_errors(fiber_cable, closure, side, rear_ports):
 def _link_strands(fiber_cable, fk_field, front_port_ids):
     """Point each strand's ``fk_field`` at the FrontPort id of its position."""
     strands = list(fiber_cable.fiber_strands.order_by("position"))
+    snapshot_all(FiberStrand, strands)
     for strand in strands:
         setattr(strand, f"{fk_field}_id", front_port_ids[strand.position])
     FiberStrand.objects.bulk_update(strands, [fk_field], batch_size=BATCH_SIZE)
@@ -228,6 +228,7 @@ def tail_piece(fiber_cable, closure, far, *, rear_ports=None, length=None, **mar
         new_cable = Cable(
             length=length,
             length_unit=_length_unit(cable),
+            profile=cable.profile,
             **{field: getattr(cable, field) for field in COPIED_CABLE_FIELDS},
         )
         new_cable.save()
@@ -239,20 +240,20 @@ def tail_piece(fiber_cable, closure, far, *, rear_ports=None, length=None, **mar
         )
         closure_rear_ports = _closure_end(new_fc, closure, "front_port_a", rear_ports)
         _link_strands(new_fc, "front_port_b", far.front_port_ids)
-        new_cable.profile = cable.profile
+        new_cable.snapshot()
         new_cable.a_terminations = closure_rear_ports
         _terminate(new_cable, "B", far.rear_ports)
 
-    # The far device's ports are not moving, so plain updates (no tube assignment port sync) are enough.
-    ClosureCableEntry.objects.filter(closure=far.device, fiber_cable=fiber_cable).update(fiber_cable=new_fc)
+    for entry in ClosureCableEntry.objects.filter(closure=far.device, fiber_cable=fiber_cable):
+        change_logged(entry, fiber_cable=new_fc)
     new_tubes = dict(new_fc.buffer_tubes.values_list("position", "pk"))
     far_assignments = TubeAssignment.objects.filter(closure=far.device, buffer_tube__fiber_cable=fiber_cable)
-    for pk, tube_position in far_assignments.values_list("pk", "buffer_tube__position"):
-        TubeAssignment.objects.filter(pk=pk).update(buffer_tube_id=new_tubes[tube_position])
+    for assignment in far_assignments.select_related("buffer_tube"):
+        change_logged(assignment, buffer_tube_id=new_tubes[assignment.buffer_tube.position])
     return new_fc
 
 
-@transaction.atomic
+@atomic()
 def split_cable(fiber_cable, closure, *, cut=None, resume=None, a_side_rear_ports=None, b_side_rear_ports=None):
     """Cut ``fiber_cable`` at ``closure``, keeping the original record as the A-side piece.
 
@@ -353,6 +354,7 @@ def record_joints(closure, name, pairs, express_positions=()):
                 )
             )
     SplicePlanEntry.objects.bulk_create(entries, batch_size=BATCH_SIZE)
+    announce(SplicePlanEntry, entries)
     return plan, len(pairs) - len(entries)
 
 
@@ -392,7 +394,7 @@ def _check_insertion(slack_loop, closure, a_side_rear_ports, b_side_rear_ports, 
     return found[1], found[2]
 
 
-@transaction.atomic
+@atomic()
 def insert_slack_loop_into_closure(
     slack_loop, closure, a_side_rear_ports=None, b_side_rear_ports=None, express_strand_positions=(), route_choice=""
 ):

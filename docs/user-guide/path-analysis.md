@@ -139,6 +139,9 @@ once per window no matter how many changes arrive.
 Only devices with a FiberCable connected, or that appear on a stored path,
 are queued. A device's last cable being removed still queues it.
 
+Changes made in a netbox-branching branch are queued when the branch is
+merged, not before: see [Working in Branches](branching.md).
+
 How a run behaves:
 
 - The first change schedules the job `path_analysis_window_seconds` (default
