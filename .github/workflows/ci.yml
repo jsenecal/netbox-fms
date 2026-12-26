@@ -266,7 +266,16 @@ jobs:
           NETBOX_CONFIGURATION: netbox.configuration
         run: |
           echo 'PLUGINS.remove("netbox_pathways")' >> /opt/netbox/netbox/netbox/configuration.py
-          pytest tests/test_branching.py -v --tb=short --create-db
+          pytest tests/test_branching.py -v --tb=short --create-db --cov=netbox_fms --cov-report=xml
+
+      # Only this run executes the code that works inside a branch; Codecov merges it with the main report.
+      - name: Upload branch test coverage to Codecov
+        if: matrix.branching
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ./coverage.xml
+          fail_ci_if_error: ${{ github.event.pull_request.head.repo.fork != true }}
 
   build:
     runs-on: ubuntu-latest
