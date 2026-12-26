@@ -9,7 +9,7 @@ from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, models
 from django.db.models import Case, Count, IntegerField, Prefetch, ProtectedError, Q, Value, When
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -18,6 +18,7 @@ from django.utils.translation import gettext_lazy as _
 from django.views import View
 from netbox.object_actions import AddObject, BulkDelete, BulkEdit, BulkExport, DeleteObject, EditObject
 from netbox.views import generic
+from utilities.htmx import htmx_partial
 from utilities.views import ViewTab, register_model_view
 
 from . import pathways_compat
@@ -30,6 +31,7 @@ from .assignment import (
     viewable_groups,
     visible_paths,
 )
+from .branching_compat import ReadsMainMixin, atomic, branch_is_active
 from .choices import FiberCircuitStatusChoices, SplicePlanStatusChoices, TrayRoleChoices
 from .export import generate_drawio
 from .fault_location import confirm_estimate, fault_to_change, place_on_route, reestimate
@@ -1844,8 +1846,17 @@ class FiberCircuitPathDeleteView(generic.ObjectDeleteView):
     queryset = FiberCircuitPath.objects.all()
 
 
+class PathAnalysisViewMixin(ReadsMainMixin):
+    """Shows the path analysis, which describes main: says so when a branch is active, and reads main."""
+
+    def dispatch(self, request, *args, **kwargs):
+        if branch_is_active() and not htmx_partial(request):
+            messages.info(request, _("Path analysis describes main; the changes of this branch are not in it."))
+        return super().dispatch(request, *args, **kwargs)
+
+
 @register_model_view(FiberStrandPath, "list", path="", detail=False)
-class FiberStrandPathListView(generic.ObjectListView):
+class FiberStrandPathListView(PathAnalysisViewMixin, generic.ObjectListView):
     """Analyzed fiber paths (read-only: the analysis job is the only writer)."""
 
     queryset = FiberStrandPath.objects.select_related("end_a_port__device", "end_b_port__device")
@@ -1910,7 +1921,7 @@ def _end_cells(user, path):
 
 
 @register_model_view(FiberStrandPath)
-class FiberStrandPathView(generic.ObjectView):
+class FiberStrandPathView(PathAnalysisViewMixin, generic.ObjectView):
     """One analyzed fiber path with its hops and assignments."""
 
     queryset = FiberStrandPath.objects.all()
@@ -1933,7 +1944,7 @@ class FiberStrandPathView(generic.ObjectView):
 
 
 @register_model_view(PathAnomaly, "list", path="", detail=False)
-class PathAnomalyListView(generic.ObjectListView):
+class PathAnomalyListView(PathAnalysisViewMixin, generic.ObjectListView):
     """Plant shapes the analysis refused to trace (read-only)."""
 
     queryset = PathAnomaly.objects.select_related("strand", "front_port")
@@ -1944,7 +1955,7 @@ class PathAnomalyListView(generic.ObjectListView):
 
 
 @register_model_view(PathAnalysisQueue, "list", path="", detail=False)
-class PathAnalysisQueueListView(generic.ObjectListView):
+class PathAnalysisQueueListView(PathAnalysisViewMixin, generic.ObjectListView):
     """Devices waiting for the next analysis run (read-only)."""
 
     queryset = PathAnalysisQueue.objects.select_related("device")
@@ -2161,7 +2172,7 @@ class CircuitWizardView(LoginRequiredMixin, View):
         path_ids = state["groups"][state["selected_group"]]["path_ids"]
         try:
             paths = visible_paths(request.user, path_ids)
-            with transaction.atomic():
+            with atomic():
                 circuit = FiberCircuit.objects.create(
                     name=state["name"],
                     cid=state.get("cid") or "",
@@ -2580,7 +2591,7 @@ class DevicePendingWorkView(generic.ObjectView):
             return redirect(device.get_absolute_url())
 
         try:
-            with transaction.atomic():
+            with atomic():
                 # Lock the approved plans; select_for_update requires an
                 # enclosing transaction, and the row locks guard against a
                 # concurrent status change (issue #65).

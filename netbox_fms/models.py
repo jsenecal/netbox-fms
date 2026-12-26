@@ -2,15 +2,17 @@ from dcim.choices import CableLengthUnitChoices
 from django.contrib.contenttypes.fields import GenericForeignKey
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
-from django.db import models, transaction
+from django.db import models
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from netbox.models import NetBoxModel
+from netbox.models.features import ChangeLoggingMixin
 from utilities.fields import ColorField, CounterCacheField
 from utilities.querysets import RestrictedQuerySet
 from utilities.tracking import TrackingModelMixin
 
+from .branching_compat import atomic, branch_is_active, on_main, replaying
 from .choices import (
     ArmorTypeChoices,
     AssignmentBrokenReasonChoices,
@@ -713,6 +715,10 @@ class FiberCable(NetBoxModel):
 
     clone_fields = ("fiber_cable_type",)
 
+    # Not a field: a quiet import clears it before the first save, so the strands and cable elements
+    # that save creates send no post_save (see netbox_fms.bulk).
+    announce_components = True
+
     class Meta:
         ordering = ("cable",)
         verbose_name = _("fiber cable")
@@ -817,7 +823,7 @@ class FiberCable(NetBoxModel):
             self.start_mark, self.end_mark = self.end_mark, self.start_mark
         is_new = self.pk is None
         if is_new:
-            with transaction.atomic():
+            with atomic():
                 super().save(*args, **kwargs)
                 self._instantiate_components()
         else:
@@ -889,7 +895,7 @@ class FiberCable(NetBoxModel):
                         )
                     )
                     strand_position += 1
-                FiberStrand.objects.bulk_create(fibers)
+                self._create_components(FiberStrand, fibers)
 
         # Central-core ribbons (no tube)
         if central_ribbon_templates.exists():
@@ -919,12 +925,19 @@ class FiberCable(NetBoxModel):
                         marker_type=mk_type,
                     )
                 )
-            FiberStrand.objects.bulk_create(fibers)
+            self._create_components(FiberStrand, fibers)
 
         # Instantiate cable elements
         elements = [et.instantiate(fiber_cable=self) for et in fct.cable_element_templates.all()]
-        if elements:
-            CableElement.objects.bulk_create(elements)
+        self._create_components(CableElement, elements)
+
+    def _create_components(self, model, instances):
+        """Insert components in bulk and, unless the caller asked for quiet, send the post_save a bulk insert skips."""
+        from .bulk import announce
+
+        model.objects.bulk_create(instances)
+        if self.announce_components:
+            announce(model, instances)
 
     def _create_fibers_in_ribbon(self, ribbon, buffer_tube, ribbon_template, start_position):
         """Create fiber strands within a ribbon. Returns next strand position."""
@@ -946,7 +959,7 @@ class FiberCable(NetBoxModel):
                 )
             )
             start_position += 1
-        FiberStrand.objects.bulk_create(fibers)
+        self._create_components(FiberStrand, fibers)
         return start_position
 
 
@@ -1599,8 +1612,8 @@ class SplicePlan(NetBoxModel):
     def clean(self):
         super().clean()
 
-        # Validate status transition for existing plans
-        if self.pk:
+        # Validate status transition for existing plans; reverting a branch walks them backwards
+        if self.pk and not replaying():
             old_status = SplicePlan.objects.filter(pk=self.pk).values_list("status", flat=True).first()
             if old_status and old_status != self.status:
                 valid = self._VALID_TRANSITIONS.get(old_status, set())
@@ -1820,9 +1833,13 @@ class ClosureCableEntry(NetBoxModel):
         return f"{self.closure} \u2192 {label} ({self.fiber_cable})"
 
     def clean(self):
-        """Reject pairs where the fiber cable's dcim.Cable does not reach the closure."""
+        """Reject pairs where the fiber cable's dcim.Cable does not reach the closure.
+
+        A branch replay restores a cable's terminations and its entries one
+        by one, so the pair can be incomplete at that moment.
+        """
         super().clean()
-        if self.closure_id and self.fiber_cable_id:
+        if self.closure_id and self.fiber_cable_id and not replaying():
             from .services import fiber_cable_terminates_on
 
             if not fiber_cable_terminates_on(self.fiber_cable, self.closure_id):
@@ -1994,7 +2011,8 @@ class TubeAssignment(NetBoxModel):
             if not is_splice_tray(self.tray):
                 raise ValidationError({"tray": _("Tubes can only be assigned to splice trays, not express baskets.")})
 
-        if self.buffer_tube_id and self.closure_id:
+        # A branch replay restores entries and assignments one by one, so the entry may still be to come.
+        if self.buffer_tube_id and self.closure_id and not replaying():
             if not ClosureCableEntry.objects.filter(
                 closure_id=self.closure_id,
                 fiber_cable_id=self.buffer_tube.fiber_cable_id,
@@ -2194,13 +2212,21 @@ class FiberCircuit(NetBoxModel):
         from .path_analysis import AnalysisStats, evaluate_assignments, sync_circuit_broken
 
         if self.status == decommissioned:
-            self.paths.filter(active=True).update(active=False)
+            self._set_paths_active(False)
             sync_circuit_broken(self)
         elif reactivating:
-            self.paths.filter(active=False).update(active=True)
-            evaluate_assignments(FiberStrandPath.objects.filter(assignments__circuit=self), AnalysisStats())
-            self.refresh_from_db(fields=["is_broken"])
+            self._set_paths_active(True)
+            # A branch has no analysis of its own to compare with; the merge replays this save in main.
+            if not branch_is_active():
+                evaluate_assignments(FiberStrandPath.objects.filter(assignments__circuit=self), AnalysisStats())
+                self.refresh_from_db(fields=["is_broken"])
         self.sync_provider_circuits()
+
+    def _set_paths_active(self, active):
+        from .bulk import change_logged
+
+        for assignment in self.paths.filter(active=not active):
+            change_logged(assignment, active=active)
 
     def _check_reactivation(self):
         """Refuse reactivation while another circuit actively holds one of this circuit's paths."""
@@ -2298,15 +2324,18 @@ class FiberCircuitPath(NetBoxModel):
         Each strand's FiberCable contributes ``FiberCable.calculated_loss_db``;
         a wavelength is included only when every cable reports a value at
         it. A plain-cable or provider-circuit hop has no spec, so a path
-        crossing one reports nothing.
+        crossing one reports nothing. The path is main's, so inside a branch
+        its cables are read from main too.
         """
         from decimal import ROUND_HALF_UP, Decimal
 
         per_cable = []
-        for hop in self.strand_path.hops.select_related("strand__fiber_cable__fiber_cable_type"):
-            if hop.strand_id is None:
-                return []
-            per_cable.append(dict(hop.strand.fiber_cable.calculated_loss_db))
+        hops = FiberStrandPathHop.objects.filter(path_id=self.strand_path_id)
+        with on_main():
+            for hop in hops.select_related("strand__fiber_cable__fiber_cable_type"):
+                if hop.strand_id is None:
+                    return []
+                per_cable.append(dict(hop.strand.fiber_cable.calculated_loss_db))
         if not per_cable:
             return []
         common_wavelengths = set.intersection(*(set(d.keys()) for d in per_cable))
@@ -2346,6 +2375,12 @@ def _exactly_one_of(*fields):
 # ---------------------------------------------------------------------------
 # Fiber path analysis (internal, not NetBoxModel: rewritten in bulk by the
 # analysis job, so they must not flood the change log)
+#
+# These tables exist in main only: netbox-branching gives a branch no copy of
+# them. Their foreign keys to plant are therefore DO_NOTHING here and cascade
+# (or set null) in the database, by constraints a migration creates. A cascade
+# run by Django follows the delete's connection, and the connection of a branch
+# finds main's analysis tables, so deleting plant in a branch would empty them.
 # ---------------------------------------------------------------------------
 
 # The reference FK fields of a path hop, exactly one of which is populated.
@@ -2378,7 +2413,7 @@ class FiberStrandPath(models.Model):
 
     end_a_port = models.ForeignKey(
         to="dcim.FrontPort",
-        on_delete=models.SET_NULL,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="fiber_path_ends_a",
@@ -2386,7 +2421,7 @@ class FiberStrandPath(models.Model):
     )
     end_b_port = models.ForeignKey(
         to="dcim.FrontPort",
-        on_delete=models.SET_NULL,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="fiber_path_ends_b",
@@ -2445,14 +2480,14 @@ class FiberStrandPathHop(models.Model):
     position = models.PositiveIntegerField()
     strand = models.ForeignKey(
         to="netbox_fms.FiberStrand",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="path_hops",
     )
     cable = models.ForeignKey(
         to="dcim.Cable",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="fiber_path_hops",
@@ -2460,7 +2495,7 @@ class FiberStrandPathHop(models.Model):
     )
     provider_circuit = models.ForeignKey(
         to="circuits.Circuit",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="fiber_path_hops",
@@ -2507,17 +2542,17 @@ class FiberStrandPathViaCable(models.Model):
     )
     cable = models.ForeignKey(
         to="dcim.Cable",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         related_name="fiber_path_vias",
     )
     front_port_a = models.ForeignKey(
         to="dcim.FrontPort",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         related_name="+",
     )
     front_port_b = models.ForeignKey(
         to="dcim.FrontPort",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         related_name="+",
     )
 
@@ -2542,14 +2577,14 @@ class PathAnomaly(models.Model):
     kind = models.CharField(max_length=30, choices=PathAnomalyKindChoices)
     strand = models.ForeignKey(
         to="netbox_fms.FiberStrand",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="path_anomalies",
     )
     front_port = models.ForeignKey(
         to="dcim.FrontPort",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         blank=True,
         null=True,
         related_name="fiber_path_anomalies",
@@ -2565,12 +2600,13 @@ class PathAnomaly(models.Model):
         return f"{self.get_kind_display()} ({self.strand or self.front_port})"
 
 
-class RouteChangeAuthorization(models.Model):
+class RouteChangeAuthorization(ChangeLoggingMixin, models.Model):
     """Permission for one circuit's assigned hops to change without becoming broken.
 
     Written when an approved change that names the circuit is applied,
     consumed by the next analysis of that circuit, and purged by the
-    reconcile when older than one reconcile cycle.
+    reconcile when older than one reconcile cycle. It is change-logged so
+    that one written in a branch is merged along with the change it permits.
     """
 
     circuit = models.ForeignKey(
@@ -2581,7 +2617,6 @@ class RouteChangeAuthorization(models.Model):
     source_type = models.ForeignKey(to="contenttypes.ContentType", on_delete=models.CASCADE)
     source_id = models.PositiveBigIntegerField()
     source = GenericForeignKey("source_type", "source_id")
-    created = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ("created", "pk")
@@ -2597,7 +2632,7 @@ class PathAnalysisQueue(models.Model):
 
     device = models.ForeignKey(
         to="dcim.Device",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         related_name="fiber_path_analysis_queue",
     )
     reason = models.CharField(max_length=30, choices=PathAnalysisReasonChoices)

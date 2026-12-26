@@ -39,6 +39,10 @@ class NetBoxFMSConfig(PluginConfig):
 
         connect_signals()
 
+        from .branching_compat import connect_replay_signals
+
+        connect_replay_signals()
+
         from django.db.models.signals import post_migrate
         from netbox.jobs import system_job
         from netbox.plugins import get_plugin_config

@@ -8,6 +8,8 @@ from django.db.models import ProtectedError
 from django.db.models.signals import m2m_changed, post_delete, post_save, pre_delete, pre_save
 
 from . import naming
+from .branching_compat import replaying
+from .bulk import write_port_field
 
 logger = logging.getLogger(__name__)
 
@@ -82,12 +84,12 @@ def _is_fms_managed_mapping(front_port_id, rear_port_id):
 
 
 def _block_external_portmapping_change(instance):
-    """Raise unless the change runs under the FMS bypass or the port pair is unmanaged.
+    """Raise unless the change runs under the FMS bypass, replays a branch, or the port pair is unmanaged.
 
     On updates the previously stored pair is checked as well, so an FMS
     mapping cannot be freed by repointing it at unmanaged ports.
     """
-    if _fms_bypass.get():
+    if _fms_bypass.get() or replaying():
         return
     pairs = {(instance.front_port_id, instance.rear_port_id)}
     if instance.pk:
@@ -313,31 +315,12 @@ def _render_cable_port_labels(fc):
     return proposed
 
 
-def _stage_label_changes(proposed):
-    """Assign changed labels onto the ports; return ``[(port, old_label)]``."""
-    staged = []
-    for port, label in proposed.items():
-        if port.label != label:
-            staged.append((port, port.label))
-            port.label = label
-    return staged
+def _label_changes(proposed):
+    """The proposed labels that differ from the stored ones, as ``[(port, label)]``."""
+    return [(port, label) for port, label in proposed.items() if port.label != label]
 
 
-def _write_label_changes(staged):
-    """Persist staged label changes, and index the new labels.
-
-    A bulk update fires no post_save, so the search cache would keep the
-    labels the ports had before; it is refreshed here, one model at a time.
-    """
-    from netbox.search.backends import search_backend
-
-    from .services import bulk_update_port_field
-
-    for group in bulk_update_port_field([port for port, _old_label in staged], "label").values():
-        search_backend.cache(group)
-
-
-def _relabel_ports_for_cable(cable):
+def _relabel_ports_for_cable(cable, notify=True):
     """Re-render port labels after a cable save (e.g. a relabel).
 
     The label defaults embed the cable's display label, so a rename of the
@@ -352,12 +335,11 @@ def _relabel_ports_for_cable(cable):
         return
 
     try:
-        staged = _stage_label_changes(_render_cable_port_labels(fc))
+        changes = _label_changes(_render_cable_port_labels(fc))
     except naming.NamingError as exc:
         logger.warning("Port label re-render skipped for cable %s: %s", cable.pk, exc)
         return
-    if staged:
-        _write_label_changes(staged)
+    write_port_field(changes, "label", notify=notify)
 
 
 def _enqueue_cable(cable, reason):
@@ -513,12 +495,12 @@ def _relabel_for_tube_assignment(assignment):
     relabel_tray_labels([fc])
 
 
-def relabel_tray_labels(fiber_cables):
+def relabel_tray_labels(fiber_cables, notify=True):
     """Re-render the port labels of these fiber cables, once each, when a template uses a tray token."""
     if not naming.labels_use_tray():
         return
     for cable in {fc.cable for fc in fiber_cables if fc.cable_id}:
-        _relabel_ports_for_cable(cable)
+        _relabel_ports_for_cable(cable, notify)
 
 
 def _tube_assignment_post_save(sender, instance, **kwargs):
@@ -564,7 +546,7 @@ def _refuse_if_assigned(reference, pk, subject):
     ``subject`` names the object in the message; pass a callable when
     naming it costs queries, so only a refusal pays for them.
     """
-    if _protection_bypass.get():
+    if _protection_bypass.get() or replaying():
         return
     from .services import protecting_assignments
 

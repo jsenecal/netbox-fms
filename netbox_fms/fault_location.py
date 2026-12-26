@@ -16,7 +16,7 @@ from django.shortcuts import get_object_or_404
 from utilities.conversion import to_meters
 
 from . import pathways_compat
-from .assignment import path_hop_ends
+from .assignment import path_hop_ends, plant_is_gone
 from .choices import FiberFaultLocatedAtStatusChoices
 from .models import FiberFault, FiberStrandPath
 
@@ -418,7 +418,7 @@ def estimate_from_otdr(fault):
     if fault.otdr_strand_id is None:
         return _land(fault, distance, {fault.otdr_origin_id})
     path = FiberStrandPath.objects.filter(hops__strand_id=fault.otdr_strand_id).first()
-    if path is None:
+    if path is None or plant_is_gone(path):
         return Estimate(None, NOTE_NO_PATH)
     hops = list(path_hop_ends(path))
     target = next(

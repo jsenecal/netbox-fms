@@ -2,7 +2,7 @@ from collections import OrderedDict
 
 from dcim.models import CableTermination, Device, FrontPort, Module
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, models, transaction
+from django.db import IntegrityError, models
 from django.db.models import Count, ProtectedError
 from netbox.api.authentication import TokenPermissions
 from netbox.api.viewsets import NetBoxModelViewSet
@@ -21,6 +21,7 @@ from ..assignment import (
     require_assign_permission,
     visible_paths,
 )
+from ..branching_compat import ReadsMainMixin, atomic, on_main
 from ..choices import PathCompletenessChoices, SplicePlanStatusChoices
 from ..fault_location import confirm_estimate, fault_to_change, reestimate
 from ..filters import (
@@ -465,7 +466,7 @@ class SplicePlanViewSet(NetBoxModelViewSet):
                 )
 
         try:
-            with transaction.atomic():
+            with atomic():
                 # Process removes
                 for item in removes:
                     fa_id, fb_id = item["fiber_a"], item["fiber_b"]
@@ -606,9 +607,12 @@ class FiberCircuitPathViewSet(NetBoxModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="trace")
     def trace(self, request, pk=None):
-        """Return the hop-by-hop trace of the assigned path, read from end A."""
+        """Return the hop-by-hop trace of the assigned path in main, read from end A."""
         assignment = self.get_object()
-        strand_path = assignment.strand_path
+        with on_main():
+            # Not assignment.strand_path: read through a branch's assignment, it would follow its hops in the branch.
+            strand_path = FiberStrandPath.objects.get(pk=assignment.strand_path_id)
+            hops = build_hops(flat_entries(strand_path))
         calculated = assignment.get_calculated_loss_db()
         return Response(
             {
@@ -623,7 +627,7 @@ class FiberCircuitPathViewSet(NetBoxModelViewSet):
                 "total_calculated_loss_db": str(calculated) if calculated is not None else None,
                 "total_actual_loss_db": str(assignment.actual_loss_db) if assignment.actual_loss_db else None,
                 "wavelength_nm": assignment.wavelength_nm,
-                "hops": build_hops(flat_entries(strand_path)),
+                "hops": hops,
             }
         )
 
@@ -650,7 +654,7 @@ class RestrictedReadOnlyViewSet(ReadOnlyModelViewSet):
         return super().get_queryset().restrict(self.request.user, "view")
 
 
-class FiberStrandPathViewSet(RestrictedReadOnlyViewSet):
+class FiberStrandPathViewSet(ReadsMainMixin, RestrictedReadOnlyViewSet):
     """Analyzed fiber paths, derived by the path analysis."""
 
     queryset = FiberStrandPath.objects.select_related("end_a_port", "end_b_port").prefetch_related("hops")
@@ -658,7 +662,7 @@ class FiberStrandPathViewSet(RestrictedReadOnlyViewSet):
     filterset_class = FiberStrandPathFilterSet
 
 
-class PathAnomalyViewSet(RestrictedReadOnlyViewSet):
+class PathAnomalyViewSet(ReadsMainMixin, RestrictedReadOnlyViewSet):
     """Plant shapes the analysis refused to trace."""
 
     queryset = PathAnomaly.objects.select_related("strand", "front_port")
@@ -666,7 +670,7 @@ class PathAnomalyViewSet(RestrictedReadOnlyViewSet):
     filterset_class = PathAnomalyFilterSet
 
 
-class PathAnalysisQueueViewSet(RestrictedReadOnlyViewSet):
+class PathAnalysisQueueViewSet(ReadsMainMixin, RestrictedReadOnlyViewSet):
     """Devices waiting for path analysis."""
 
     queryset = PathAnalysisQueue.objects.select_related("device")
@@ -679,7 +683,8 @@ class FiberCircuitProtectingAPIView(APIView):
 
     GET answers small ad-hoc lookups with a flat circuit list; POST is the
     bulk maintenance-impact interface, returning the deduplicated circuits
-    together with a per-input-reference breakdown.
+    together with a per-input-reference breakdown. Inside a branch both go
+    by the assignments of that branch, as the protection itself does.
     """
 
     queryset = FiberCircuit.objects.all()

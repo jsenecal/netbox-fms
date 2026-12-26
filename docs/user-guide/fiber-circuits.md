@@ -265,7 +265,9 @@ end strands on the same devices), it accepts the new hops as the assignment,
 keeps the circuit healthy, and consumes the authorization. Today only
 **slack-loop insertion** into a closure writes one, for the circuits riding
 the cut cable; its source is the archived splice plan that records the new
-splices. Splice plan authorization is future work.
+splices. Splice plan authorization is future work. Authorizations are
+change-logged, so one written in a branch reaches main
+[with the merge](branching.md).
 
 !!! note
     The cut cable's B half is a new cable with new strands. A circuit whose
@@ -397,6 +399,9 @@ same. Applying a plan is refused the same way (HTTP 409 from
 `/api/plugins/fms/splice-plans/{id}/apply/`) when it would delete a jumper or
 patch cord of an active assignment, including a live splice the plan leaves
 out; nothing is applied.
+
+Protection also applies inside a netbox-branching branch, by the assignments
+of that branch: see [Working in Branches](branching.md).
 
 ### The protecting endpoint
 

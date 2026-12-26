@@ -31,12 +31,13 @@ from dcim.models import (
 )
 from django.contrib.contenttypes.models import ContentType
 from django.core.management.base import BaseCommand
-from django.db import connection, transaction
+from django.db import connection
 from django.db.models import Case, Q, When
 from django.db.models.signals import post_save
 from django.utils.text import slugify
 
 from netbox_fms.assignment import assign_paths
+from netbox_fms.branching_compat import atomic
 from netbox_fms.choices import PathCompletenessChoices, StorageMethodChoices, TrayRoleChoices
 from netbox_fms.models import (
     BufferTubeTemplate,
@@ -144,7 +145,7 @@ class Command(BaseCommand):
             help="Create a smaller dataset: 1 CO, 1 hub, backbone with closures, 1 spur. No WDM.",
         )
 
-    @transaction.atomic
+    @atomic()
     def handle(self, *args, **options):
         self.rp_ct = ContentType.objects.get_for_model(RearPort)
         self.fp_ct = ContentType.objects.get_for_model(FrontPort)

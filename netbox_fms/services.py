@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from dcim.models import Cable, CableTermination, Device, FrontPort, Module, ModuleBay, PortMapping, RearPort
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.db.models import Count, Q
 from netbox.search.backends import search_backend
 from utilities.counters import update_counter
 
 from . import naming
+from .branching_compat import atomic, branch_is_active
 from .bulk import (
     BATCH_SIZE,
     SpliceSpec,
@@ -21,8 +21,11 @@ from .bulk import (
     assign_tubes,
     cached_lookups,
     cf_defaults,
+    change_logged,
     closure_side_ports,
     create_splices,
+    snapshot_all,
+    write_port_field,
 )
 from .choices import (
     FiberCircuitStatusChoices,
@@ -131,14 +134,20 @@ def _number_connectors_by_strand_order(fc, rear_port_ids):
     for term in terms:
         by_end[term.cable_end].append(term)
 
-    # Clear first: renumbering in place would trip the unique (cable, end, connector) constraint.
-    terms.update(connector=None)
     for end_terms in by_end.values():
         end_terms.sort(key=lambda t: (t.termination_id not in first_strand, first_strand.get(t.termination_id, 0)))
-        for connector, term in enumerate(end_terms, start=1):
-            term.connector = connector
-            term.positions = list(range(1, positions_by_rp[term.termination_id] + 1))
-            term.save()
+        wanted = [
+            (term, {"connector": connector, "positions": list(range(1, positions_by_rp[term.termination_id] + 1))})
+            for connector, term in enumerate(end_terms, start=1)
+        ]
+        moving = [(term, fields) for term, fields in wanted if any(getattr(term, k) != v for k, v in fields.items())]
+        # Clear first: renumbering in place would trip the unique (cable, end, connector) constraint, here and
+        # again when a branch merge replays these saves one by one.
+        for term, fields in moving:
+            if term.connector not in (None, fields["connector"]):
+                change_logged(term, connector=None, positions=None)
+        for term, fields in moving:
+            change_logged(term, **fields)
 
 
 def is_intra_closure_jumper(cable):
@@ -446,6 +455,8 @@ def _provision_device_ports(fc, device, port_type, fk_field, warnings, notify=Tr
 
     mappings = []
     front_ports = iter(fronts)
+    if notify:
+        snapshot_all(FiberStrand, ordered_strands)
     for (container, group_strands), rp in zip(groups, rears, strict=True):
         for i, strand in enumerate(group_strands, start=1):
             fp = next(front_ports)
@@ -523,16 +534,6 @@ def rear_name_for_group(cable_id, strands, ordinals):
     if tube is not None:
         return naming.rear_port_name(cable_id, tube=tube.position)
     return naming.rear_port_name(cable_id)
-
-
-def bulk_update_port_field(ports, field):
-    """bulk_update one changed field on a mixed FrontPort/RearPort set; returns the ports by model."""
-    by_model = {}
-    for port in ports:
-        by_model.setdefault(type(port), []).append(port)
-    for model, group in by_model.items():
-        model.objects.bulk_update(group, [field], batch_size=BATCH_SIZE)
-    return by_model
 
 
 def is_splice_tray(module):
@@ -668,9 +669,7 @@ def plan_port_names(fc):
 
 def apply_port_names(renames):
     """Persist a collision-free rename plan."""
-    for port, name in renames:
-        port.name = name
-    bulk_update_port_field([port for port, _name in renames], "name")
+    write_port_field(renames, "name")
 
 
 def terminated_rear_ports(cable, device):
@@ -714,7 +713,7 @@ def front_ports_by_position(cable, device):
     return mapped_front_ports(terminated_rear_ports(cable, device))
 
 
-@transaction.atomic
+@atomic()
 def link_cable_topology(cable, fiber_cable_type, device, port_type="splice", port_mapping=None, notify=True):
     """Link a cable's FiberCable strands to ports, adopting or creating them.
 
@@ -774,15 +773,13 @@ def link_cable_topology(cable, fiber_cable_type, device, port_type="splice", por
 
     # Create the FiberCable (triggers _instantiate_components) unless the
     # cable already carries one, whose existing strands get linked instead
-    fc = existing_fc or FiberCable.objects.create(cable=cable, fiber_cable_type=fiber_cable_type)
+    fc = existing_fc or _create_fiber_cable(cable, fiber_cable_type, notify)
 
-    # Set cable profile (use queryset update to avoid Cable.save() side effects)
     profile_key = fiber_cable_type.get_cable_profile()
-    if profile_key:
-        Cable.objects.filter(pk=cable.pk).update(profile=profile_key)
-        cable.profile = profile_key
-    else:
+    if not profile_key:
         warnings.append("Profile not found in registry; cable profile not set.")
+    elif cable.profile != profile_key:
+        _set_cable_profile(cable, profile_key, notify)
 
     # Determine cable side
     cable_end = _determine_cable_end(cable, device)
@@ -794,6 +791,7 @@ def link_cable_topology(cable, fiber_cable_type, device, port_type="splice", por
             for strand in fc.fiber_strands.all().order_by("position"):
                 fp_id = port_mapping.get(strand.position)
                 if fp_id:
+                    strand.snapshot()
                     setattr(strand, fk_field, FrontPort.objects.get(pk=fp_id))
                     strand.save(update_fields=[fk_field])
             _number_connectors_by_strand_order(fc, existing_term_rp_ids)
@@ -817,7 +815,47 @@ def link_cable_topology(cable, fiber_cable_type, device, port_type="splice", por
     return fc, warnings
 
 
-@transaction.atomic
+def _set_cable_profile(cable, profile_key, notify):
+    """Set the profile of an existing cable, keeping its terminations.
+
+    A queryset update, because Cable.save() answers a new profile by dropping
+    the terminations and numbering fresh ones. A branch merge does replay the
+    change as such a save, and the branch's later edits of the old
+    terminations would then find nothing in main. So inside a branch the
+    terminations are taken off first and put back afterwards: main receives
+    the profile while the cable is bare, and the same new terminations.
+    """
+    terminations = list(CableTermination.objects.filter(cable=cable)) if branch_is_active() else []
+    for termination in terminations:
+        termination.delete()
+    if notify:
+        snapshot_all(Cable, [cable])
+    Cable.objects.filter(pk=cable.pk).update(profile=profile_key)
+    cable.profile = profile_key
+    if notify:
+        announce(Cable, [cable], created=False)
+    for old in terminations:
+        CableTermination(
+            cable=cable,
+            cable_end=old.cable_end,
+            termination_type=old.termination_type,
+            termination_id=old.termination_id,
+            connector=old.connector,
+            positions=old.positions,
+        ).save()
+    if terminations:
+        cable.update_dependent_objects()
+
+
+def _create_fiber_cable(cable, fiber_cable_type, notify):
+    """Create a cable's FiberCable; with ``notify=False`` its strands and elements are written unannounced."""
+    fiber_cable = FiberCable(cable=cable, fiber_cable_type=fiber_cable_type)
+    fiber_cable.announce_components = notify
+    fiber_cable.save()
+    return fiber_cable
+
+
+@atomic()
 def create_closure_cable(*, device_a, device_b, fiber_cable_type, port_type="splice", cable_attrs=None, notify=True):
     """Create a dcim.Cable + FiberCable between two closures, greenfield.
 
@@ -840,17 +878,17 @@ def create_closure_cable(*, device_a, device_b, fiber_cable_type, port_type="spl
         raise ValueError("Cable ends must be different devices.")
     warnings = []
     cable = Cable(**(cable_attrs or {}))
-    cable.save()
-    fc = FiberCable.objects.create(cable=cable, fiber_cable_type=fiber_cable_type)
-
-    provisioned_a = _provision_device_ports(fc, device_a, port_type, "front_port_a", warnings, notify)
-    provisioned_b = _provision_device_ports(fc, device_b, port_type, "front_port_b", warnings, notify)
-
+    # Set from the start: a profile that changes on a terminated cable makes NetBox recreate its terminations.
     profile_key = fiber_cable_type.get_cable_profile()
     if profile_key:
         cable.profile = profile_key
     else:
         warnings.append("Profile not found in registry; cable profile not set.")
+    cable.save()
+    fc = _create_fiber_cable(cable, fiber_cable_type, notify)
+
+    provisioned_a = _provision_device_ports(fc, device_a, port_type, "front_port_a", warnings, notify)
+    provisioned_b = _provision_device_ports(fc, device_b, port_type, "front_port_b", warnings, notify)
 
     cable.a_terminations = [rp for _, rp, _ in provisioned_a]
     cable.b_terminations = [rp for _, rp, _ in provisioned_b]
@@ -982,7 +1020,7 @@ def tray_utilization(closure):
     return result
 
 
-@transaction.atomic
+@atomic()
 def auto_assign_tubes(closure):
     """Assign every unassigned tube on the closure to a splice tray with room.
 
@@ -1168,6 +1206,7 @@ def _claimed_front_port_ids(plan, port_ids):
     return claimed
 
 
+@atomic()
 def import_live_state(plan):
     """
     Bootstrap a plan from the closure's current live connections.
@@ -1238,6 +1277,7 @@ def import_live_state(plan):
         entry.full_clean()
 
     SplicePlanEntry.objects.bulk_create(entries)
+    announce(SplicePlanEntry, entries)
     plan.diff_stale = True
     plan.save(update_fields=["diff_stale"])
     return {
@@ -1290,6 +1330,9 @@ def active_assignments(user=None):
 
     Integrity checks leave ``user`` unset so every circuit counts; display
     contexts pass the user to restrict the rows to the circuits they may view.
+
+    Inside a branch these are the branch's own assignments, over the paths as
+    main knows them: releasing an assignment there frees its plant there.
     """
     queryset = FiberCircuitPath.objects.filter(active=True).exclude(
         circuit__status=FiberCircuitStatusChoices.DECOMMISSIONED
@@ -1305,9 +1348,12 @@ def _broken_routes(user):
     Keyed by ``strand``, ``cable`` and ``end_device``. A route is the hops
     the assignment was made on together with the path's current hops: a
     broken path has usually dropped the very plant that was cut away, and a
-    lost path has no hops left at all.
+    lost path has no hops left at all. Empty inside a branch: a circuit is
+    found broken by the analysis, which describes main.
     """
     routes = {kind: defaultdict(set) for kind in ("strand", "cable", "end_device")}
+    if branch_is_active():
+        return routes
     circuit_of_path = {}
     rows = (
         active_assignments(user)
@@ -1455,7 +1501,7 @@ def apply_diff(plan):
             )
         )
 
-    with transaction.atomic():
+    with atomic():
         removed_ids = set()
         for port_a_id, port_b_id in all_removes:
             removed_ids |= cables_on(port_a_id) & cables_on(port_b_id)
@@ -1490,7 +1536,7 @@ def apply_diff(plan):
     return {"added": added, "removed": removed}
 
 
-@transaction.atomic
+@atomic()
 def create_splice_closure(
     *,
     name,

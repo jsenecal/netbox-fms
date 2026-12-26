@@ -255,6 +255,19 @@ jobs:
           cd /opt/netbox/netbox
           python manage.py check
 
+      # The released netbox-pathways uses multi-table inheritance, which
+      # netbox-branching cannot copy into a branch, so the tests that provision
+      # one skip above. They run here without it.
+      - name: Run the branch tests without netbox-pathways
+        if: matrix.branching
+        env:
+          PYTHONPATH: /opt/netbox/netbox
+          DJANGO_SETTINGS_MODULE: netbox.settings
+          NETBOX_CONFIGURATION: netbox.configuration
+        run: |
+          echo 'PLUGINS.remove("netbox_pathways")' >> /opt/netbox/netbox/netbox/configuration.py
+          pytest tests/test_branching.py -v --tb=short --create-db
+
   build:
     runs-on: ubuntu-latest
     needs: [lint, changes]

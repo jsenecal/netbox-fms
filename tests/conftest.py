@@ -31,11 +31,12 @@ from netbox_fms.models import FiberCable, SplicePlan
 def no_analysis_job_enqueue():
     """Keep every test off Redis: receivers committing in a TransactionTestCase would enqueue for real.
 
-    A test that checks scheduling inspects ``PathAnalysisJob.enqueue`` (the patched mock).
+    A test that checks scheduling inspects ``PathAnalysisJob.enqueue`` or ``PathReconcileJob.enqueue``
+    (the patched mocks).
     """
-    from netbox_fms.jobs import PathAnalysisJob
+    from netbox_fms.jobs import PathAnalysisJob, PathReconcileJob
 
-    with patch.object(PathAnalysisJob, "enqueue"):
+    with patch.object(PathAnalysisJob, "enqueue"), patch.object(PathReconcileJob, "enqueue"):
         yield
 
 
