@@ -631,7 +631,7 @@ def make_route(cable, lengths, *, set_length=True, reverse=()):
     0-based index is in reverse is drawn west, from its route end back to its route start.
     """
     from django.contrib.gis.geos import LineString, Point
-    from netbox_pathways.models import CableSegment, DirectBuried, Structure
+    from netbox_pathways.models import CableSegment, Structure
 
     def structure(index, x):
         return Structure.objects.create(name=f"route-{cable.pk}-{index}", geometry=Point(x, 0, srid=3348))
@@ -644,15 +644,37 @@ def make_route(cable, lengths, *, set_length=True, reverse=()):
         ends, coords = (start, end), [(x, 0), (x + length, 0)]
         if seq - 1 in reverse:
             ends, coords = ends[::-1], coords[::-1]
-        pathway = DirectBuried.objects.create(
+        pathway = make_pathway(
+            LineString(coords, srid=3348),
             start_structure=ends[0],
             end_structure=ends[1],
-            path=LineString(coords, srid=3348),
             length=length if set_length else None,
         )
         segments.append(CableSegment.objects.create(cable=cable, pathway=pathway, sequence=seq))
         start, x = end, x + length
     return segments
+
+
+def make_pathway(line, **fields):
+    """A direct-buried Pathway drawn along line, on either side of the pathways subtype flattening."""
+    from netbox_fms.pathways_compat import pathway_geometry_field
+
+    try:
+        from netbox_pathways.models import DirectBuried as Model
+
+        kind = {}
+    except ImportError:
+        from netbox_pathways.models import Pathway as Model
+
+        kind = {"pathway_type": "direct_buried"}
+    return Model.objects.create(**{pathway_geometry_field(): line}, **kind, **fields)
+
+
+def pathway_line(pathway):
+    """The pathway's drawn LineString, whichever field the installed pathways stores it on."""
+    from netbox_fms.pathways_compat import pathway_geometry_field
+
+    return getattr(pathway, pathway_geometry_field())
 
 
 def make_routed_fiber_cable(label, a_device, b_device, fiber_cable_type, lengths, *, length=None, **fields):

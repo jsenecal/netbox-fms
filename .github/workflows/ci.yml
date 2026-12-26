@@ -85,7 +85,7 @@ jobs:
       - run: cd netbox_fms/static/netbox_fms && npx tsc --noEmit
 
   test:
-    name: Test (Python ${{ matrix.python }}, NetBox ${{ matrix.netbox }}${{ matrix.branching && ', netbox-branching' || '' }})
+    name: Test (Python ${{ matrix.python }}, NetBox ${{ matrix.netbox }}${{ matrix.branching && ', netbox-branching' || '' }}${{ matrix.pathways == 'main' && ', pathways main' || '' }})
     runs-on: ubuntu-latest
     needs: [lint, changes]
     if: needs.changes.outputs.code == 'true'
@@ -102,9 +102,15 @@ jobs:
         # One lane also loads netbox-branching, so the suite runs with its
         # router and DynamicSchemaDict in place.
         branching: [false, true]
+        # The pathways main lane catches breaking changes on netbox-pathways
+        # main before they are released.
+        pathways: [release, main]
         exclude:
           - {branching: true, python: "3.12"}
           - {branching: true, python: "3.13"}
+          - {pathways: main, python: "3.12"}
+          - {pathways: main, python: "3.13"}
+          - {pathways: main, branching: true}
     services:
       postgres:
         image: postgis/postgis:17-3.4
@@ -179,6 +185,9 @@ jobs:
           uv venv
           uv pip install -r /opt/netbox/requirements.txt
           uv pip install -e ".[dev,pathways]"
+          if [ "${{ matrix.pathways }}" = "main" ]; then
+            uv pip install "netbox-pathways @ git+https://github.com/jsenecal/netbox-pathways.git@main"
+          fi
           if [ "${{ matrix.branching }}" = "true" ]; then
             uv pip install netboxlabs-netbox-branching==1.2.5
           fi

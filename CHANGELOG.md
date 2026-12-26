@@ -128,6 +128,12 @@ python manage.py reconcile_fiber_paths
 
 ### Fixed
 
+- The fault layers on the netbox-pathways map, and placing a fault along a
+  pathway that has no recorded length, failed with a server error on
+  netbox-pathways builds that keep the pathway's drawn line on `geometry`
+  (the field moved from `path` when pathway types became one tree-backed
+  model). fms now reads whichever field the installed netbox-pathways uses.
+
 - A fault's location mark is checked against the cable's sheath marks only
   when the mark is new or changed. A fault whose mark fell outside marks that
   were shortened later could no longer be saved, not even to resolve it

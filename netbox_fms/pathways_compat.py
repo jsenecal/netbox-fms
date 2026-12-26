@@ -9,11 +9,23 @@ layers keep their pathways queries next to the logic that uses them.
 
 from django.apps import apps
 
-__all__ = ("cable_segment", "pathways_installed", "site_map_url")
+__all__ = ("cable_segment", "pathway_geometry_field", "pathways_installed", "site_map_url")
 
 
 def pathways_installed():
     return apps.is_installed("netbox_pathways")
+
+
+def pathway_geometry_field():
+    """Name of the Pathway's drawn line: ``geometry`` since pathways moved its tree onto ``path``, ``path`` before."""
+    from django.core.exceptions import FieldDoesNotExist
+    from netbox_pathways.models import Pathway
+
+    try:
+        Pathway._meta.get_field("geometry")
+    except FieldDoesNotExist:
+        return "path"
+    return "geometry"
 
 
 def cable_segment(segment_pk):

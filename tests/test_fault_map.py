@@ -17,6 +17,7 @@ from tests.conftest import (
     create_fault_with_location,
     make_infra,
     make_routed_fiber_cable,
+    pathway_line,
     superuser_client,
     user_with,
 )
@@ -94,7 +95,7 @@ class TestFaultMap(TestCase):
         self.assertEqual(self._ids(pathway_scoped), {self.other_confirmed.pk})
 
     def test_bbox_excludes_far_segment(self):
-        west, south, east, north = to_leaflet(self.pathways[0].path).extent
+        west, south, east, north = to_leaflet(pathway_line(self.pathways[0])).extent
         self.assertEqual(self._ids(bbox=(west, south, east, north)), {self.confirmed.pk, self.other_confirmed.pk})
         self.assertEqual(self._ids(bbox=(west + 10, south, east + 10, north)), set())
 
@@ -141,7 +142,7 @@ class TestFaultMap(TestCase):
     def test_view_returns_feature_collection(self):
         client = superuser_client("faultmap-view")
         url = reverse("plugins:netbox_fms:fiberfault_map_segments")
-        bbox = ",".join(str(v) for v in to_leaflet(self.pathways[1].path).extent)
+        bbox = ",".join(str(v) for v in to_leaflet(pathway_line(self.pathways[1])).extent)
         body = client.get(url, {"located_at_status": ESTIMATED, "bbox": bbox}).json()
         self.assertEqual(body["type"], "FeatureCollection")
         self.assertEqual([f["id"] for f in body["features"]], [self.estimated.pk])
