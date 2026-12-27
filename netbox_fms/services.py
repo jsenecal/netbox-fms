@@ -41,6 +41,7 @@ from .models import (
     FiberCircuitPath,
     FiberStrand,
     FiberStrandPathHop,
+    SplicePlan,
     SplicePlanEntry,
     TubeAssignment,
     refs_from_json,
@@ -1163,6 +1164,9 @@ def get_or_recompute_diff(plan):
     """
     Return cached diff if fresh, otherwise recompute and cache.
     Always returns dict with int tray_id keys.
+
+    The cache is written around save(): plan pages fill it on a plain GET,
+    and derived data must not put a change-log entry on the plan.
     """
     if not plan.diff_stale and plan.cached_diff is not None:
         return {int(k): v for k, v in plan.cached_diff.items()}
@@ -1172,7 +1176,7 @@ def get_or_recompute_diff(plan):
     # JSON requires string keys
     plan.cached_diff = {str(k): v for k, v in diff.items()}
     plan.diff_stale = False
-    plan.save(update_fields=["cached_diff", "diff_stale"])
+    SplicePlan.objects.filter(pk=plan.pk).update(cached_diff=plan.cached_diff, diff_stale=False)
 
     return diff
 
@@ -1278,10 +1282,9 @@ def import_live_state(plan):
         entry.full_clean()
 
     SplicePlanEntry.objects.bulk_create(entries)
+    # Announcing the entries flags the stored plan for a fresh diff; the caller's instance has to follow.
     announce(SplicePlanEntry, entries)
-    plan.snapshot()
     plan.diff_stale = True
-    plan.save(update_fields=["diff_stale"])
     return {
         "imported": len(entries),
         "skipped_unassigned": skipped_unassigned,

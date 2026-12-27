@@ -1507,6 +1507,10 @@ class SplicePlanQuerySet(RestrictedQuerySet):
             cable_count=models.Count("closure__cable_entries", distinct=True),
         )
 
+    def mark_stale(self):
+        """Flag the plans for a fresh diff, without a change-log entry."""
+        return self.filter(diff_stale=False).update(diff_stale=True)
+
 
 class SplicePlan(NetBoxModel):
     """
@@ -1632,6 +1636,20 @@ class SplicePlan(NetBoxModel):
     def __str__(self):
         """Return the plan name."""
         return self.name
+
+    def save(self, *args, **kwargs):
+        """Drop the cached diff with every full save.
+
+        The closure may have changed, and an instance loaded earlier must not
+        write an outdated cache back as fresh.
+        """
+        if kwargs.get("update_fields") is None and not self._state.adding:
+            self.diff_stale = True
+        super().save(*args, **kwargs)
+
+    def serialize_object(self, exclude=None):
+        """Leave the diff cache out of change records: it is derived data and differs between branches."""
+        return super().serialize_object(exclude=[*(exclude or []), "cached_diff", "diff_stale"])
 
     def get_absolute_url(self):
         """Return the detail URL for this splice plan."""

@@ -155,32 +155,37 @@ def _mapping_delete_subject(mapping, origin):
     return f"the port mapping of {front_port}" if issubclass(origin_model, PortMapping) else front_port
 
 
-def _invalidate_plans_for_cable(cable):
-    """If this cable terminates on FrontPorts of a closure with a SplicePlan, mark diff stale."""
-    from dcim.models import CableTermination, FrontPort
-    from django.contrib.contenttypes.models import ContentType
-
-    fp_ct = ContentType.objects.get_for_model(FrontPort)
-
-    device_ids = set(
-        FrontPort.objects.filter(
-            pk__in=CableTermination.objects.filter(
-                cable=cable,
-                termination_type=fp_ct,
-            ).values("termination_id"),
-            module__isnull=False,
-        ).values_list("device_id", flat=True)
-    )
-
-    mark_plans_stale(device_ids)
-
-
 def mark_plans_stale(closure_ids):
     """Flag the splice plans of these closures for a fresh diff."""
     from .models import SplicePlan
 
     if closure_ids:
-        SplicePlan.objects.filter(closure_id__in=closure_ids, diff_stale=False).update(diff_stale=True)
+        SplicePlan.objects.filter(closure_id__in=closure_ids).mark_stale()
+
+
+def _splice_plan_entry_pre_save(sender, instance, **kwargs):
+    """Flag the plan an entry is moved away from; the one it lands on follows from the save."""
+    from .models import SplicePlan
+
+    if instance.pk:
+        stored = sender.objects.filter(pk=instance.pk).exclude(plan_id=instance.plan_id)
+        SplicePlan.objects.filter(pk__in=stored.values("plan_id")).mark_stale()
+
+
+def _splice_plan_entry_changed(sender, instance, **kwargs):
+    """Flag the entry's plan for a fresh diff, whichever way the entry was written."""
+    from .models import SplicePlan
+
+    SplicePlan.objects.filter(pk=instance.plan_id).mark_stale()
+
+
+def _front_port_post_save(sender, instance, created, **kwargs):
+    """Flag the closure's plans: a diff groups splices by the tray their ports sit on.
+
+    A new port takes no part in a splice yet.
+    """
+    if not created:
+        mark_plans_stale([instance.device_id])
 
 
 def _cable_strand_ports(fc):
@@ -355,7 +360,7 @@ def _enqueue_cable(cable, reason):
 
 
 def _cable_post_save(sender, instance, **kwargs):
-    """Invalidate splice plan diffs, re-render port labels and queue the cable's ends for analysis.
+    """Re-render port labels and queue the cable's ends for analysis.
 
     Port NAMES are deliberately not touched: they are write-once pk-based
     identifiers, so nothing about a cable save can require a rename. Only
@@ -363,24 +368,28 @@ def _cable_post_save(sender, instance, **kwargs):
     """
     from .choices import PathAnalysisReasonChoices
 
-    _invalidate_plans_for_cable(instance)
     _relabel_ports_for_cable(instance)
     _enqueue_cable(instance, PathAnalysisReasonChoices.CABLE_CHANGED)
 
 
 def _cable_pre_delete(sender, instance, **kwargs):
-    """Invalidate splice plan diffs and queue the ends while the terminations still exist."""
+    """Queue the ends while the terminations still exist."""
     from .choices import PathAnalysisReasonChoices
 
-    _invalidate_plans_for_cable(instance)
     _enqueue_cable(instance, PathAnalysisReasonChoices.CABLE_DELETED)
 
 
 def _cable_termination_changed(sender, instance, **kwargs):
-    """Queue the device a termination lands on (circuit terminations carry none)."""
+    """Refresh the plan diffs of the device a termination lands on and queue it (circuit terminations carry none).
+
+    The terminations, not the cable, decide which ports are spliced: a new
+    cable is saved before any of them exist.
+    """
     from .choices import PathAnalysisReasonChoices
     from .path_queue import enqueue_devices
 
+    if instance._device_id:
+        mark_plans_stale([instance._device_id])
     enqueue_devices([instance._device_id], PathAnalysisReasonChoices.CABLE_CHANGED)
 
 
@@ -637,6 +646,18 @@ def connect_signals():
     pre_delete.connect(_protect_cable, sender=Cable, dispatch_uid="fms_protect_cable")
     pre_delete.connect(_protect_provider_circuit, sender=Circuit, dispatch_uid="fms_protect_provider_circuit")
     pre_delete.connect(_protect_front_port, sender=FrontPort, dispatch_uid="fms_protect_front_port")
+
+    post_save.connect(_front_port_post_save, sender=FrontPort, dispatch_uid="fms_front_port_post_save")
+
+    from .models import SplicePlanEntry
+
+    pre_save.connect(_splice_plan_entry_pre_save, sender=SplicePlanEntry, dispatch_uid="fms_splice_plan_entry_pre_save")
+    post_save.connect(
+        _splice_plan_entry_changed, sender=SplicePlanEntry, dispatch_uid="fms_splice_plan_entry_post_save"
+    )
+    post_delete.connect(
+        _splice_plan_entry_changed, sender=SplicePlanEntry, dispatch_uid="fms_splice_plan_entry_post_delete"
+    )
 
     from .models import FiberCircuitPath
 

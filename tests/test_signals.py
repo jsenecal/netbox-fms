@@ -41,8 +41,7 @@ class TestDiffCacheInvalidation(TestCase):
         plan.cached_diff = {"some": "data"}
         plan.save(update_fields=["diff_stale", "cached_diff"])
 
-        cable = connect_front_ports(self.fp1, self.fp2)
-        cable.save()  # Trigger post_save again after terminations exist
+        connect_front_ports(self.fp1, self.fp2)
 
         plan.refresh_from_db()
         assert plan.diff_stale is True
